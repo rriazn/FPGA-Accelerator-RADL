@@ -2,9 +2,9 @@
  * the driver only talks to a platform_t: registers, DMA buffers and cache maintenance are provided by a backend
  * (accel_sim.c is a software stand-in, a board backend comes with the block design)
  * layouts are the ones of the hardware (docs/plans/vhdl-accelerator-tasks.md D3):
- *   input  int8  [C/L][H][W][L], L = in_lanes, L = 1 is the plain [H][W] raw frame
- *   weight int8  [K][C][FY][FX], bias int32 [K], both plain
- *   output int32 [K/L][OH][OW][L], L = out_lanes, the accumulator with the bias included, no requant
+ * input int8 [C/L][H][W][L], L = in_lanes, L = 1 is the plain [H][W] raw frame
+ * weight int8 [K][C][FY][FX], bias int32 [K], both plain
+ * output int32 [K/L][OH][OW][L], L = out_lanes, the accumulator with the bias included, no requant
  */
 #ifndef ACCEL_H
 #define ACCEL_H
@@ -15,13 +15,13 @@
 #define ACCEL_LANES 16
 
 #define ACCEL_OK 0
-#define ACCEL_ERR_BUSY (-1)    /* the accelerator was busy at the start */
+#define ACCEL_ERR_BUSY (-1) /* the accelerator was busy at the start */
 #define ACCEL_ERR_TIMEOUT (-2) /* done did not rise in time */
-#define ACCEL_ERR_HW (-3)      /* STATUS.error is set */
+#define ACCEL_ERR_HW (-3) /* STATUS.error is set */
 
 typedef struct {
-    void *virt;     /* address for the ARM */
-    uint32_t phys;  /* address for the accelerator */
+    void *virt; /* address for the ARM */
+    uint32_t phys; /* address for the accelerator */
     size_t size;
 } dma_buf_t;
 
@@ -29,9 +29,9 @@ typedef struct {
     void *ctx;
     void (*reg_write)(void *ctx, uint32_t off, uint32_t val);
     uint32_t (*reg_read)(void *ctx, uint32_t off);
-    dma_buf_t (*alloc)(void *ctx, size_t size);          /* contiguous, aligned to 64 bytes */
-    void (*flush)(void *ctx, const dma_buf_t *b);        /* the ARM wrote it, the accelerator will read it */
-    void (*invalidate)(void *ctx, const dma_buf_t *b);   /* the accelerator wrote it, the ARM will read it */
+    dma_buf_t (*alloc)(void *ctx, size_t size); /* contiguous, aligned to 64 bytes */
+    void (*flush)(void *ctx, const dma_buf_t *b); /* the ARM wrote it, the accelerator will read it */
+    void (*invalidate)(void *ctx, const dma_buf_t *b); /* the accelerator wrote it, the ARM will read it */
 } platform_t;
 
 typedef struct {

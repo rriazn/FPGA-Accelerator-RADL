@@ -46,12 +46,12 @@ Everything runs in Docker (TF 1.15.5 needs Python 3.6). Run from the project roo
 
 ```powershell
 docker build -t radl-tf1 python
-docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python data.py --raw /work/data/raw  # -> data/camus112.npz
-docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python train.py                       # -> build/float_params.npz
-docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python quantize.py                    # -> build/quant.npz
-docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python export.py                      # -> build/export/
-docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make run         # naive C, -O0 and -O2, checks bit-exactness
-docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make run-accel   # ARM side against the host stand-in
+docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python data.py --raw /work/data/raw # -> data/camus112.npz
+docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python train.py # -> build/float_params.npz
+docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python quantize.py # -> build/quant.npz
+docker run --rm -v "${PWD}:/work" -w /work/python radl-tf1 python export.py # -> build/export/
+docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make run # naive C, -O0 and -O2, checks bit-exactness
+docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make run-accel # ARM side against the host stand-in
 ```
 
 The CAMUS download (Hugging Face mirror, ED/ES files only, about 350 MB) is in [docs/software.md](docs/software.md#dataset). Board packages: `make package` (naive, ARMv7), `make package-accel` (accelerator, ARMv7), `make package64` (aarch64, Ultra96).

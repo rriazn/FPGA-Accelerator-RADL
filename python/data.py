@@ -1,6 +1,6 @@
 """CAMUS (official NIfTI release) -> data/camus112.npz.
 
-python data.py --url <zip/tar url>     download + extract to data/raw, then build
+python data.py --url <zip/tar url> download + extract to data/raw, then build
 python data.py [--raw <extracted dir>] build from an already extracted copy
 """
 import argparse
@@ -17,8 +17,8 @@ from PIL import Image
 # shared constants
 ROOT = Path(__file__).resolve().parent.parent
 DATA, BUILD = ROOT / 'data', ROOT / 'build'
-SIZE = 112            # input H = W; gives the plan's ~37.4 M MACs for ResNet-8
-SPLIT = (400, 50, 50)  # patients: train / val / test
+SIZE = 112 # input H = W; gives the plan's ~37.4 M MACs for ResNet-8
+SPLIT = (400, 50, 50) # patients: train / val / test
 BN_EPS = 1e-3
 
 
@@ -27,10 +27,10 @@ def fetch(url, raw):
     arc = raw / 'archive'
     urllib.request.urlretrieve(url, str(arc))
     if zipfile.is_zipfile(str(arc)):
-        zipfile.ZipFile(str(arc)).extractall(str(raw))  # zipfile sanitizes member paths
+        zipfile.ZipFile(str(arc)).extractall(str(raw)) # zipfile sanitizes member paths
     else:
         with tarfile.open(str(arc)) as t:
-            for m in t.getmembers():  # tarfile does not
+            for m in t.getmembers(): # tarfile does not
                 if not str((raw / m.name).resolve()).startswith(str(raw.resolve()) + os.sep):
                     raise ValueError('unsafe path in archive: ' + m.name)
             t.extractall(str(raw))
@@ -45,7 +45,7 @@ def build(raw):
         patient, view, _ = f.name.split('.')[0].split('_')
         a = np.clip(np.squeeze(np.asarray(nib.load(str(f)).dataobj)), 0, 255).astype(np.uint8)
         x.append(np.asarray(Image.fromarray(a).resize((SIZE, SIZE), Image.BILINEAR)))
-        y.append(view == '4CH')  # 0 = 2CH, 1 = 4CH
+        y.append(view == '4CH') # 0 = 2CH, 1 = 4CH
         pid.append(int(patient[len('patient'):]))
     x, y, pid = np.stack(x), np.array(y, np.uint8), np.array(pid)
     assert np.bincount(y).tolist() == [1000, 1000], 'expected 1000 frames per view'
@@ -53,7 +53,7 @@ def build(raw):
     ids = np.random.RandomState(0).permutation(np.unique(pid))
     assert len(ids) == sum(SPLIT), '%d patients, expected %d' % (len(ids), sum(SPLIT))
     cuts = np.cumsum(SPLIT)
-    split = np.zeros(len(pid), np.uint8)  # 0 train, 1 val, 2 test
+    split = np.zeros(len(pid), np.uint8) # 0 train, 1 val, 2 test
     split[np.isin(pid, ids[cuts[0]:cuts[1]])] = 1
     split[np.isin(pid, ids[cuts[1]:])] = 2
     DATA.mkdir(exist_ok=True)

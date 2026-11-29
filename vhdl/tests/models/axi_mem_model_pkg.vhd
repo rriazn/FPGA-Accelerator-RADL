@@ -41,8 +41,8 @@ package body axi_mem_model_pkg is
         type node_ptr_t is access node_t;
         type node_t is record
             page_no : natural;
-            data    : page_ptr_t;
-            next_n  : node_ptr_t;
+            data : page_ptr_t;
+            next_n : node_ptr_t;
         end record;
         type table_t is array (0 to C_HASH-1) of node_ptr_t;
         variable v_table : table_t := (others => null);

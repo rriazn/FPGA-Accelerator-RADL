@@ -16,22 +16,22 @@ entity axi_skid is
     port (
         i_clk, i_rst : in std_logic;
         -- upstream
-        i_valid : in  std_logic;
+        i_valid : in std_logic;
         o_ready : out std_logic;
-        i_data  : in  std_logic_vector(G_WIDTH-1 downto 0);
+        i_data : in std_logic_vector(G_WIDTH-1 downto 0);
         -- downstream
         o_valid : out std_logic;
-        i_ready : in  std_logic;
-        o_data  : out std_logic_vector(G_WIDTH-1 downto 0)
+        i_ready : in std_logic;
+        o_data : out std_logic_vector(G_WIDTH-1 downto 0)
     );
 end entity axi_skid;
 
 architecture rtl of axi_skid is
-    signal s_out_v  : std_logic := '0';
-    signal s_out_d  : std_logic_vector(G_WIDTH-1 downto 0) := (others => '0');
+    signal s_out_v : std_logic := '0';
+    signal s_out_d : std_logic_vector(G_WIDTH-1 downto 0) := (others => '0');
     signal s_skid_v : std_logic := '0';
     signal s_skid_d : std_logic_vector(G_WIDTH-1 downto 0) := (others => '0');
-    signal s_rdy    : std_logic := '0';
+    signal s_rdy : std_logic := '0';
 begin
     o_valid <= s_out_v;
     o_data <= s_out_d;
@@ -42,8 +42,8 @@ begin
         variable v_skid_v : std_logic;
     begin
         if rising_edge(i_clk) then
-            v_in := i_valid = '1' and s_rdy = '1';     -- upstream handshake (never while the skid is full)
-            v_out := s_out_v = '1' and i_ready = '1';  -- downstream handshake
+            v_in := i_valid = '1' and s_rdy = '1'; -- upstream handshake (never while the skid is full)
+            v_out := s_out_v = '1' and i_ready = '1'; -- downstream handshake
             v_skid_v := s_skid_v;
 
             if s_out_v = '0' or v_out then

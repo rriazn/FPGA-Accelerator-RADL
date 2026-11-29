@@ -2,8 +2,8 @@
 -- self-checking unit testbench for weight_rom, reference image from rom_image_pkg (not from the RTL init function)
 -- needs build/export from python/export.py
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/weight_rom.vhd tests/unit/compute-engine/tb_weight_rom.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_weight_rom
+-- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/weight_rom.vhd tests/unit/compute-engine/tb_weight_rom.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_weight_rom
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -22,13 +22,13 @@ end entity tb_weight_rom;
 architecture sim of tb_weight_rom is
     constant C_PERIOD : time := 5 ns;
 
-    signal s_clk    : std_logic := '0';
-    signal s_en     : std_logic := '0';
+    signal s_clk : std_logic := '0';
+    signal s_en : std_logic := '0';
     signal s_w_addr : unsigned(AXI_ADDR_W - 1 downto 0) := (others => '0');
     signal s_b_addr : unsigned(AXI_ADDR_W - 1 downto 0) := (others => '0');
     signal s_w_data : act_t;
     signal s_b_data : acc_t;
-    signal s_done   : boolean := false;
+    signal s_done : boolean := false;
 begin
 
     clk_gen : process
@@ -44,14 +44,14 @@ begin
 
     dut : entity work.weight_rom
         generic map (
-            G_W_INIT  => G_EXPORT & "/w_rom.mem",
-            G_B_INIT  => G_EXPORT & "/b_rom.mem",
+            G_W_INIT => G_EXPORT & "/w_rom.mem",
+            G_B_INIT => G_EXPORT & "/b_rom.mem",
             G_W_BYTES => W_ROM_BYTES,
             G_B_WORDS => B_ROM_WORDS
         )
         port map (
-            i_clk    => s_clk,
-            i_en     => s_en,
+            i_clk => s_clk,
+            i_en => s_en,
             i_w_addr => s_w_addr,
             i_b_addr => s_b_addr,
             o_w_data => s_w_data,
@@ -59,16 +59,16 @@ begin
         );
 
     stim : process
-        constant C_W_REF : i8_vec(0 to W_ROM_BYTES - 1)  := read_i8_mem(G_EXPORT & "/w_rom.mem", W_ROM_BYTES);
+        constant C_W_REF : i8_vec(0 to W_ROM_BYTES - 1) := read_i8_mem(G_EXPORT & "/w_rom.mem", W_ROM_BYTES);
         constant C_B_REF : i32_vec(0 to B_ROM_WORDS - 1) := read_i32_mem(G_EXPORT & "/b_rom.mem", B_ROM_WORDS);
 
         variable v_seed1, v_seed2 : positive := 1;
         variable v_w_off, v_b_off : natural;
-        variable v_w_nz, v_b_nz   : natural;
-        variable v_prev_w         : act_t;
-        variable v_prev_b         : acc_t;
-        variable v_r              : real;
-        variable v_n              : natural;
+        variable v_w_nz, v_b_nz : natural;
+        variable v_prev_w : act_t;
+        variable v_prev_b : acc_t;
+        variable v_r : real;
+        variable v_n : natural;
 
         procedure fail(msg : string) is
         begin

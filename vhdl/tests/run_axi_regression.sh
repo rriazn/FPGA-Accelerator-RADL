@@ -2,18 +2,21 @@
 # Author: Olimjon Mirzayusupov
 # regression of the AXI DDR master feature (docs/plans/axi-ddr-master.md) plus every existing testbench that uses
 # camus_pkg, for one board; GHDL 7 with the LLVM/GCC backend (analysis, elaboration, run)
-# usage, from vhdl/:  tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden]
-#   zedboard / ultra96  the board to test; if it is not the BOARD in src/camus_pkg.vhd, a copy of camus_pkg with the
-#                       other BOARD is compiled from the workdir, src/camus_pkg.vhd itself is never changed
-#   workdir             GHDL work directory and logs (default: /tmp/axi_regression_<board>), recreated on every run
-#   --quick             one seed per configuration instead of three
-#   --golden            also run the golden layer b3sc through the AXI integration testbench (slow, minutes)
+# usage, from vhdl/: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden]
+# zedboard / ultra96 the board to test; if it is not the BOARD in src/camus_pkg.vhd, a copy of camus_pkg with the
+# other BOARD is compiled from the workdir, src/camus_pkg.vhd itself is never changed
+# workdir GHDL work directory and logs (default: /tmp/axi_regression_<board>), recreated on every run
+# --quick one seed per configuration instead of three
+# --golden also run the golden layer b3sc through the AXI integration testbench (slow, minutes)
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
+# the GHDL mcode build cannot run this script as written (no ghdl -e executables, see .claude/handover.md section 7):
+# analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
+# needs build/export from python/export.py (quant_pkg.vhd, w_rom.mem, b_rom.mem, rom_map.txt) for the v2 runs
 set -u
 BOARD=${1:-}
 case "$BOARD" in
     zedboard) BOARD_ID=ZEDBOARD ;;
-    ultra96)  BOARD_ID=ULTRA96 ;;
+    ultra96) BOARD_ID=ULTRA96 ;;
     *) echo "usage: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden]"; exit 2 ;;
 esac
 shift
@@ -22,9 +25,9 @@ SEEDS="1 2 3"
 GOLDEN=0
 for a in "$@"; do
     case "$a" in
-        --quick)  SEEDS="1" ;;
+        --quick) SEEDS="1" ;;
         --golden) GOLDEN=1 ;;
-        *)        W=$a ;;
+        *) W=$a ;;
     esac
 done
 [ -f src/camus_pkg.vhd ] || { echo "run from vhdl/"; exit 2; }
@@ -38,24 +41,29 @@ if ! grep -q "constant BOARD : board_t := $BOARD_ID;" src/camus_pkg.vhd; then
 fi
 grep -q "constant BOARD : board_t := $BOARD_ID;" "$PKG" || { echo "could not select $BOARD_ID in camus_pkg"; exit 2; }
 echo "board $BOARD_ID, camus_pkg from $PKG, workdir $W"
+# the v2 runs need the ROM images, quant_pkg and rom_map.txt of python/export.py
+for f in quant_pkg.vhd w_rom.mem b_rom.mem rom_map.txt; do
+    [ -f ../build/export/$f ] || { echo "../build/export/$f is missing, run python/export.py first (docker, see docs/software.md)"; exit 2; }
+done
 
-SRC="$PKG src/axi_pkg.vhd
+SRC="../build/export/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      src/compute-engine/layer_setup.vhd src/compute-engine/loop_nest.vhd src/compute-engine/addr_gen.vhd src/compute-engine/mac_int8.vhd
-     src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/conv_engine_v1.vhd
+     src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd
+     src/compute-engine/conv_engine_v1.vhd src/compute-engine/conv_engine_v2.vhd
      src/interface/axi_lite_regs.vhd src/interface/sync_fifo.vhd src/interface/axi_skid.vhd
      src/interface/axi_master_rd.vhd src/interface/axi_master_wr.vhd src/interface/axi_ddr_master.vhd
      src/conv_accel_top.vhd
      tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd
      tests/unit/tb_camus_pkg.vhd tests/unit/tb_axi_pkg.vhd
      tests/unit/compute-engine/tb_layer_setup.vhd tests/unit/compute-engine/tb_loop_nest.vhd tests/unit/compute-engine/tb_addr_gen.vhd
-     tests/unit/compute-engine/tb_mac_int8.vhd tests/unit/compute-engine/tb_requant.vhd
+     tests/unit/compute-engine/tb_mac_int8.vhd tests/unit/compute-engine/tb_requant.vhd tests/unit/compute-engine/tb_weight_rom.vhd
      tests/unit/interface/tb_axi_lite_regs.vhd tests/unit/interface/tb_sync_fifo.vhd tests/unit/interface/tb_axi_skid.vhd
      tests/unit/interface/tb_axi_mem_model.vhd tests/unit/interface/tb_axi_master_rd.vhd tests/unit/interface/tb_axi_master_wr.vhd
      tests/integration/tb_conv_core_v1.vhd tests/integration/tb_conv_engine_v1.vhd tests/integration/tb_conv_engine_axi.vhd
      tests/integration/tb_conv_accel_top.vhd"
 ghdl -a --std=08 --workdir="$W" $SRC > "$W/logs/analysis.log" 2>&1 || { echo "ANALYSIS FAILED, see $W/logs/analysis.log"; exit 1; }
 
-TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_axi_lite_regs tb_sync_fifo tb_axi_skid
+TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_axi_lite_regs tb_sync_fifo tb_axi_skid
      tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top"
 for t in $TBS; do
     (cd "$W" && ghdl -e --std=08 --workdir="$W" "$t") > "$W/logs/elab_$t.log" 2>&1 || { echo "ELABORATION FAILED: $t"; exit 1; }
@@ -78,6 +86,12 @@ run() {
 # existing testbenches that use camus_pkg
 for t in tb_camus_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_axi_lite_regs tb_conv_core_v1; do run $t; done
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_LAYER=$l; done
+
+# v2 (weights and bias in ROM, docs/plans/weights-in-bram.md): the ROM, the VERSION register, the engine
+run tb_weight_rom
+run tb_axi_lite_regs -gG_VERSION=2
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=$l; done
+for e in 1 2 3; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
 
 # AXI-P1: helpers, FIFO, register slice
 run tb_axi_pkg
@@ -106,6 +120,14 @@ run tb_conv_engine_axi -gG_LAYER=tiny_b -gG_ERR=1
 run tb_conv_engine_axi -gG_LAYER=tiny_b -gG_ERR=2
 run tb_conv_engine_axi -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
 if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi -gG_LAYER=b3sc -gG_FRAME=f000; fi
+# the same with conv_engine_v2, G_ERR = 1 then hits the first input beat
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=$l; done
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ERR=1
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ERR=2
+for e in 1 2 3; do run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
+if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=b3sc -gG_FRAME=f000; fi
 
 # top level (task 2.3): the same layers driven through the AXI-Lite registers of conv_accel_top
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_LAYER=$l; done
@@ -114,6 +136,14 @@ run tb_conv_accel_top -gG_LAYER=tiny_b -gG_ERR=1
 run tb_conv_accel_top -gG_LAYER=tiny_b -gG_ERR=2
 run tb_conv_accel_top -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
 if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top -gG_LAYER=b3sc -gG_FRAME=f000; fi
+# the same with conv_engine_v2 (VERSION reads 2)
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=$l; done
+run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
+run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ERR=1
+run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ERR=2
+for e in 1 2 3; do run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
+run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
+if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=b3sc -gG_FRAME=f000; fi
 
 echo "board $BOARD_ID: $((N - FAILS)) of $N runs passed"
 [ $FAILS -eq 0 ]

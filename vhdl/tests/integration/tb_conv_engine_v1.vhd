@@ -10,10 +10,10 @@
 -- checks: every result word written once with the right bytes, nothing else written, read counts (x only at
 -- non-padding positions, bias once per output element), protocol rules, o_done after the last write, o_error, second run
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd tests/integration/tb_conv_engine_v1.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=tiny_b
---   ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=1
---   ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=b3sc -gG_FRAME=f000 -gG_RUNS=1
+-- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd tests/integration/tb_conv_engine_v1.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=tiny_b
+-- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=1
+-- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=b3sc -gG_FRAME=f000 -gG_RUNS=1
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -26,29 +26,29 @@ use work.rom_image_pkg.all;
 
 entity tb_conv_engine_v1 is
     generic (
-        G_ENGINE  : natural range 1 to 2 := 1;
+        G_ENGINE : natural range 1 to 2 := 1;
         G_ROM_ERR : natural range 0 to 3 := 0;
-        G_LAYER   : string := "tiny_a";
-        G_FRAME   : string := "f000";
-        G_EXPORT  : string := "../build/export";
-        G_RUNS    : positive := 2;       -- runs on the same instance, error injection only in the first
-        G_MAX_LAT : natural := 3;        -- read response latency, 0 to this many clocks
-        G_MAX_WLAT : natural := 3;       -- write response latency, a slow one fills the result fifo
-        G_READY   : natural := 70;       -- chance in percent that a ready is high in a clock
-        G_ERR_RD  : natural := 0;        -- this read response has an error in run 1 (0 = none)
-        G_ERR_WR  : natural := 0;        -- this write response has an error in run 1 (0 = none)
-        G_FIFO    : positive := 8
+        G_LAYER : string := "tiny_a";
+        G_FRAME : string := "f000";
+        G_EXPORT : string := "../build/export";
+        G_RUNS : positive := 2; -- runs on the same instance, error injection only in the first
+        G_MAX_LAT : natural := 3; -- read response latency, 0 to this many clocks
+        G_MAX_WLAT : natural := 3; -- write response latency, a slow one fills the result fifo
+        G_READY : natural := 70; -- chance in percent that a ready is high in a clock
+        G_ERR_RD : natural := 0; -- this read response has an error in run 1 (0 = none)
+        G_ERR_WR : natural := 0; -- this write response has an error in run 1 (0 = none)
+        G_FIFO : positive := 8
     );
 end entity tb_conv_engine_v1;
 
 architecture sim of tb_conv_engine_v1 is
-    constant C_PERIOD   : time := 5 ns;   -- 200 MHz
-    constant C_IN_BASE  : natural := 16#10000000#;
-    constant C_W_BASE   : natural := 16#20000000#;
-    constant C_B_BASE   : natural := 16#30000000#;
+    constant C_PERIOD : time := 5 ns; -- 200 MHz
+    constant C_IN_BASE : natural := 16#10000000#;
+    constant C_W_BASE : natural := 16#20000000#;
+    constant C_B_BASE : natural := 16#30000000#;
     constant C_OUT_BASE : natural := 16#40000000#;
     constant C_MEM_SIZE : natural := 65536;
-    constant C_BEAT     : natural := AXI_DATA_W / 8;
+    constant C_BEAT : natural := AXI_DATA_W / 8;
 
     type t_shape is record
         k, c, h, w, fy, fx, stride, pad, inl, outl : natural;
@@ -57,7 +57,7 @@ architecture sim of tb_conv_engine_v1 is
 
     function get_shape(name : string) return t_shape is
     begin
-        if    name = "stem" then return (16, 1, 112, 112, 3, 3, 2, 1, 1, 16, true);
+        if name = "stem" then return (16, 1, 112, 112, 3, 3, 2, 1, 1, 16, true);
         elsif name = "b1c1" then return (16, 16, 56, 56, 3, 3, 1, 1, 16, 16, true);
         elsif name = "b1c2" then return (16, 16, 56, 56, 3, 3, 1, 1, 16, 16, true);
         elsif name = "b2c1" then return (32, 16, 56, 56, 3, 3, 2, 1, 16, 16, true);
@@ -66,11 +66,11 @@ architecture sim of tb_conv_engine_v1 is
         elsif name = "b3c1" then return (64, 32, 28, 28, 3, 3, 2, 1, 16, 16, true);
         elsif name = "b3c2" then return (64, 64, 14, 14, 3, 3, 1, 1, 16, 16, true);
         elsif name = "b3sc" then return (64, 32, 28, 28, 1, 1, 2, 0, 16, 16, true);
-        elsif name = "tiny_a" then return (5, 3, 7, 6, 3, 3, 1, 1, 1, 16, false);     -- raw layout in, 5 of 16 lanes out
-        elsif name = "tiny_b" then return (18, 20, 6, 5, 3, 3, 2, 1, 16, 16, false);  -- two channel blocks in and out, stride 2
-        elsif name = "tiny_c" then return (3, 17, 5, 7, 1, 1, 2, 0, 16, 1, false);    -- 1x1, raw layout out
+        elsif name = "tiny_a" then return (5, 3, 7, 6, 3, 3, 1, 1, 1, 16, false); -- raw layout in, 5 of 16 lanes out
+        elsif name = "tiny_b" then return (18, 20, 6, 5, 3, 3, 2, 1, 16, 16, false); -- two channel blocks in and out, stride 2
+        elsif name = "tiny_c" then return (3, 17, 5, 7, 1, 1, 2, 0, 16, 1, false); -- 1x1, raw layout out
         elsif name = "tiny_d" then return (2, 1, 4, 4, 3, 3, 1, 1, 1, 1, false);
-        elsif name = "tiny_e" then return (4, 1, 5, 5, 1, 1, 1, 0, 1, 1, false);      -- one result per MAC, stresses the result fifo
+        elsif name = "tiny_e" then return (4, 1, 5, 5, 1, 1, 1, 0, 1, 1, false); -- one result per MAC, stresses the result fifo
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
@@ -83,8 +83,8 @@ architecture sim of tb_conv_engine_v1 is
 
     function tiny_rom_off(name : string) return t_off is
     begin
-        if    name = "tiny_a" then return (0, 0);
-        elsif name = "tiny_b" then return (W_ROM_BYTES - 18 * 20 * 9, 4 * (B_ROM_WORDS - 18));   -- ends on the last byte and word
+        if name = "tiny_a" then return (0, 0);
+        elsif name = "tiny_b" then return (W_ROM_BYTES - 18 * 20 * 9, 4 * (B_ROM_WORDS - 18)); -- ends on the last byte and word
         elsif name = "tiny_c" then return (12345, 4 * 77);
         elsif name = "tiny_d" then return (1, 4);
         elsif name = "tiny_e" then return (40000, 4 * 300);
@@ -94,10 +94,10 @@ architecture sim of tb_conv_engine_v1 is
     end function tiny_rom_off;
 
     constant C_SHAPE : t_shape := get_shape(G_LAYER);
-    constant C_OH    : natural := out_dim(C_SHAPE.h, C_SHAPE.fy, C_SHAPE.stride, C_SHAPE.pad);
-    constant C_OW    : natural := out_dim(C_SHAPE.w, C_SHAPE.fx, C_SHAPE.stride, C_SHAPE.pad);
+    constant C_OH : natural := out_dim(C_SHAPE.h, C_SHAPE.fy, C_SHAPE.stride, C_SHAPE.pad);
+    constant C_OW : natural := out_dim(C_SHAPE.w, C_SHAPE.fx, C_SHAPE.stride, C_SHAPE.pad);
     constant C_TERMS : natural := C_SHAPE.k * C_OH * C_OW * C_SHAPE.c * C_SHAPE.fy * C_SHAPE.fx;
-    constant C_OUTS  : natural := C_SHAPE.k * C_OH * C_OW;
+    constant C_OUTS : natural := C_SHAPE.k * C_OH * C_OW;
 
     -- window positions that fall inside the input, the input is read once per channel, output channel and position
     function count_inside return natural is
@@ -514,7 +514,7 @@ begin
                         for c in 0 to C_SHAPE.c - 1 loop
                             for fy in 0 to C_SHAPE.fy - 1 loop
                                 for fx in 0 to C_SHAPE.fx - 1 loop
-                                    v_iy := oy * C_SHAPE.stride + fy;   -- offset by pad, checked below
+                                    v_iy := oy * C_SHAPE.stride + fy; -- offset by pad, checked below
                                     v_ix := ox * C_SHAPE.stride + fx;
                                     if v_iy >= C_SHAPE.pad and v_iy - C_SHAPE.pad < C_SHAPE.h
                                        and v_ix >= C_SHAPE.pad and v_ix - C_SHAPE.pad < C_SHAPE.w then

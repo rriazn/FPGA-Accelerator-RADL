@@ -40,7 +40,7 @@ def write_rom(q):
     assert w_img.size == sum(w.size for w in ws) and b_img.size == sum(b.size for b in bs)
     write_mem(OUT / 'w_rom.mem', w_img, 8)
     write_mem(OUT / 'b_rom.mem', b_img, 32)
-    rows = ['# name w_off w_bytes b_off b_bytes  (byte offsets: W_BASE and B_BASE of v2)\n']
+    rows = ['# name w_off w_bytes b_off b_bytes (byte offsets: W_BASE and B_BASE of v2)\n']
     w_off = b_off = 0
     for (n, *_), w, b in zip(CONVS, ws, bs):
         assert b_off % 4 == 0
@@ -60,7 +60,7 @@ def golden_hw(q):
         Q[n].update({k: int(q['%s_%s' % (n, k)]) for k in ('m0', 'sh', 'stride', 'pad')})
     Q['b1skip'] = dict(m0=int(q['b1skip_m0']), sh=int(q['b1skip_sh']))
     Q['fc'] = dict(w=q['fc_w'], b=q['fc_b'].astype(np.int64))
-    x = q['test_x']  # [N][1][H][W]
+    x = q['test_x'] # [N][1][H][W]
     logits, peak = [], []
     for i in range(0, len(x), 50):
         lg, t = fwd_int(Q, x[i:i + 50], wide=True)
@@ -100,11 +100,11 @@ def main():
         h.append(c_array('int8_t', n + '_w', w) + c_array('int32_t', n + '_b', b))
         write_mem(OUT / (n + '_w.mem'), w, 8)
         write_mem(OUT / (n + '_b.mem'), b, 32)
-        vhd.append('  constant %s_M0    : natural := %d;\n  constant %s_SHIFT : natural := %d;\n'
+        vhd.append('  constant %s_M0 : natural := %d;\n  constant %s_SHIFT : natural := %d;\n'
                    % (N, q[n + '_m0'], N, q[n + '_sh']))
-    h.append('#define B1SKIP_M0 %d\n#define B1SKIP_SHIFT %d  /* block 1 identity shortcut */\n'
+    h.append('#define B1SKIP_M0 %d\n#define B1SKIP_SHIFT %d /* block 1 identity shortcut */\n'
              % (q['b1skip_m0'], q['b1skip_sh']))
-    vhd.append('  constant B1SKIP_M0    : natural := %d;\n  constant B1SKIP_SHIFT : natural := %d;\n'
+    vhd.append('  constant B1SKIP_M0 : natural := %d;\n  constant B1SKIP_SHIFT : natural := %d;\n'
                % (q['b1skip_m0'], q['b1skip_sh']))
     h.append('/* fc: 64 -> 2 on the sum-pooled b3 output (sum over POOL_N = 14x14 positions, no division);\n'
              '   the 1/POOL_N is folded into fc_b. class = argmax of the int32 logits */\n#define POOL_N %d\n'
@@ -113,7 +113,7 @@ def main():
     vhd.append(write_rom(q))
     vhd.append('end package;\n')
     # layers.txt: one row per layer for runtime loaders; b1skip is the identity shortcut of block 1
-    rows = ['# name K C FY FX stride pad m0 shift  (weights: <name>_w.mem, biases: <name>_b.mem)\n']
+    rows = ['# name K C FY FX stride pad m0 shift (weights: <name>_w.mem, biases: <name>_b.mem)\n']
     for n, _, _, stride, pad in CONVS:
         K, C, FY, FX = q[n + '_w'].shape
         rows.append('%s %d %d %d %d %d %d %d %d\n' % (n, K, C, FY, FX, stride, pad, q[n + '_m0'], q[n + '_sh']))
@@ -125,9 +125,9 @@ def main():
     (OUT / 'weights.h').write_text(''.join(h))
     (OUT / 'quant_pkg.vhd').write_text(''.join(vhd))
 
-    q['test_x'].tofile(str(OUT / 'test_x.bin'))              # int8 [N][112][112]
-    q['test_y'].astype(np.uint8).tofile(str(OUT / 'test_y.bin'))  # 0 = 2CH, 1 = 4CH
-    q['test_logits'].astype('<i4').tofile(str(OUT / 'test_logits.bin'))  # int32 [N][2]
+    q['test_x'].tofile(str(OUT / 'test_x.bin')) # int8 [N][112][112]
+    q['test_y'].astype(np.uint8).tofile(str(OUT / 'test_y.bin')) # 0 = 2CH, 1 = 4CH
+    q['test_logits'].astype('<i4').tofile(str(OUT / 'test_logits.bin')) # int32 [N][2]
     np.savez(str(OUT / 'golden.npz'), **{k: q[k] for k in q.files if k.startswith('gold_')})
     golden_hw(q)
     print('wrote', OUT)

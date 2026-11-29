@@ -1,18 +1,18 @@
 """Fold BN, post-training int8 quantization (symmetric, per-tensor), evaluate -> build/quant.npz.
 
 The numpy int8 forward here is bit-exact to what the C code / accelerator must compute:
-  acc(int32) = sum(x_q * w_q) + b_q;  y_q = clip((acc * m0 + 2^(shift-1)) >> shift, 0, 127)
+  acc(int32) = sum(x_q * w_q) + b_q; y_q = clip((acc * m0 + 2^(shift-1)) >> shift, 0, 127)
 Residual add: both branches are requantized to the block-output scale, summed, then ReLU-clipped.
 """
 import numpy as np
 
 from data import BN_EPS, BUILD, DATA
 
-MULT_BITS = 16  # requant multiplier m0 width; observed |acc| < 2^17 on the test set, so acc * m0 fits one 27x18 DSP48E2
-PCT = 100       # activation range = this percentile of |x| over the calibration set (100 = max)
+MULT_BITS = 16 # requant multiplier m0 width; observed |acc| < 2^17 on the test set, so acc * m0 fits one 27x18 DSP48E2
+PCT = 100 # activation range = this percentile of |x| over the calibration set (100 = max)
 N_CALIB, N_GOLD = 256, 4
 
-# name, source tensor, destination tensor, stride, pad  (tensor names = tap names below)
+# name, source tensor, destination tensor, stride, pad (tensor names = tap names below)
 CONVS = [('stem', 'in', 'stem', 2, 1),
          ('b1c1', 'stem', 'b1h', 1, 1), ('b1c2', 'b1h', 'b1', 1, 1),
          ('b2c1', 'b1', 'b2h', 2, 1), ('b2c2', 'b2h', 'b2', 1, 1), ('b2sc', 'b1', 'b2', 2, 0),
@@ -94,7 +94,7 @@ def fwd_int(Q, x, wide=False):
         if wide and i == 1:
             t['b1skip_rq'] = sc
         a = t['b%d' % i] = relu8(qc('b%dc2' % i, h) + sc)
-    pooled = a.astype(np.int64).sum((2, 3))  # global pool as a sum; the 1/pool_n is folded into fc_b
+    pooled = a.astype(np.int64).sum((2, 3)) # global pool as a sum; the 1/pool_n is folded into fc_b
     return pooled @ Q['fc']['w'].T.astype(np.int64) + Q['fc']['b'], t
 
 
@@ -114,13 +114,13 @@ def main():
 
     _, taps = fwd_float(P, fc, x[cal])
     S = {k: np.percentile(np.abs(v), PCT) / 127 for k, v in taps.items()}
-    S['in'] = 1 / 127  # pixels/255 span [0,1]
+    S['in'] = 1 / 127 # pixels/255 span [0,1]
 
     Q = {n: quant_layer(*P[n], S[src], S[dst], st, pd) for n, src, dst, st, pd in CONVS}
-    Q['b1skip'] = dict(zip(('m0', 'sh'), multiplier(S['stem'] / S['b1'])))  # identity shortcut of block 1
+    Q['b1skip'] = dict(zip(('m0', 'sh'), multiplier(S['stem'] / S['b1']))) # identity shortcut of block 1
     w = fc[0]
     sw = np.abs(w).max() / 127
-    pool_n = taps['b3'].shape[2] * taps['b3'].shape[3]  # 14 x 14
+    pool_n = taps['b3'].shape[2] * taps['b3'].shape[3] # 14 x 14
     Q['fc'] = dict(w=np.clip(np.round(w / sw), -127, 127).astype(np.int8),
                    b=np.round(fc[1] * pool_n / (sw * S['b3'])).astype(np.int64))
 

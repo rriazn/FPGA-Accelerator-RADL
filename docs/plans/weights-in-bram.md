@@ -56,7 +56,7 @@ Proposals inside this plan (not decided, strike if unwanted): ROM sizes as const
 - Produces, in `build/export/`:
   - `w_rom.mem`: int8, one per line (2 hex digits), the `<name>_w.mem` contents of the conv layers in `CONVS` order (stem, b1c1, b1c2, b2c1, b2c2, b2sc, b3c1, b3c2, b3sc), no FC. 76,432 lines.
   - `b_rom.mem`: int32, one per line (8 hex digits), the `<name>_b.mem` contents in the same order. 336 lines.
-  - `rom_map.txt`: header `# name w_off w_bytes b_off b_bytes  (byte offsets: W_BASE and B_BASE of v2)`, then one row per conv layer, decimal. `b_off` is a multiple of 4.
+  - `rom_map.txt`: header `# name w_off w_bytes b_off b_bytes (byte offsets: W_BASE and B_BASE of v2)`, then one row per conv layer, decimal. `b_off` is a multiple of 4.
   - `quant_pkg.vhd`: two more constants, `W_ROM_BYTES : natural := 76432;` and `B_ROM_WORDS : natural := 336;` (proposal: the sizes live here so RTL and testbenches get them from one place).
 
 - [ ] **Step 1: Implement `write_rom(q)` in `python/export.py`**
@@ -98,18 +98,18 @@ Expected: `bit-exact ... yes` for `-O0` and `-O2`.
 ```vhdl
 entity weight_rom is
     generic (
-        G_W_INIT  : string;     -- path of w_rom.mem
-        G_B_INIT  : string;     -- path of b_rom.mem
-        G_W_BYTES : positive;   -- W_ROM_BYTES
-        G_B_WORDS : positive    -- B_ROM_WORDS
+        G_W_INIT : string; -- path of w_rom.mem
+        G_B_INIT : string; -- path of b_rom.mem
+        G_W_BYTES : positive; -- W_ROM_BYTES
+        G_B_WORDS : positive -- B_ROM_WORDS
     );
     port (
-        i_clk    : in  std_logic;
-        i_en     : in  std_logic;                        -- 1 samples both addresses, 0 holds both outputs
-        i_w_addr : in  unsigned(AXI_ADDR_W-1 downto 0);  -- byte offset
-        i_b_addr : in  unsigned(AXI_ADDR_W-1 downto 0);  -- byte offset, bits 1:0 ignored
-        o_w_data : out act_t;                            -- clock after i_en, 0 if i_w_addr >= G_W_BYTES
-        o_b_data : out acc_t                             -- clock after i_en, 0 if i_b_addr/4 >= G_B_WORDS
+        i_clk : in std_logic;
+        i_en : in std_logic; -- 1 samples both addresses, 0 holds both outputs
+        i_w_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset
+        i_b_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset, bits 1:0 ignored
+        o_w_data : out act_t; -- clock after i_en, 0 if i_w_addr >= G_W_BYTES
+        o_b_data : out acc_t -- clock after i_en, 0 if i_b_addr/4 >= G_B_WORDS
     );
 end entity;
 ```

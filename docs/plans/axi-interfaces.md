@@ -78,11 +78,12 @@ All registers are 32 bit, word aligned, byte offsets from the base address of th
 | 0x28 | IN_LANES | read, write | 4:0 | L of the input layout (1 or 16) |
 | 0x2C | OUT_LANES | read, write | 4:0 | L of the output layout (1 or 16) |
 | 0x30 | IN_BASE | read, write | 31:0 | DDR byte address of the input |
-| 0x34 | W_BASE | read, write | 31:0 | DDR byte address of the weights |
-| 0x38 | B_BASE | read, write | 31:0 | DDR byte address of the bias |
+| 0x34 | W_BASE | read, write | 31:0 | weights: DDR byte address (VERSION 0), byte offset into the weight ROM (VERSION 2) |
+| 0x38 | B_BASE | read, write | 31:0 | bias: DDR byte address (VERSION 0), byte offset into the bias ROM, multiple of 4 (VERSION 2) |
 | 0x3C | OUT_BASE | read, write | 31:0 | DDR byte address of the output |
 | 0x40 | CYCLES | read | 31:0 | cycle counter from the accelerator |
-| 0x44 to 0x7F | reserved | | | reads 0, writes ignored |
+| 0x44 | VERSION | read | 7:0 | accelerator version: 0 = weights and bias are read from DDR, 2 = they sit in on-chip ROMs ([weights-in-bram.md](weights-in-bram.md)); writes ignored and answered OKAY |
+| 0x48 to 0x7F | reserved | | | reads 0, writes ignored |
 | 0x80 and up | step 4.6 | | | M0, SHIFT, flags, SKIP_BASE, SKIP_M0, SKIP_SHIFT |
 
 Behavior worth knowing in the driver:
@@ -90,6 +91,7 @@ Behavior worth knowing in the driver:
 - **Lock while busy.** Layer register writes are ignored while STATUS.busy is 1 (the write is still answered with OKAY). CTRL stays writable, so the ARM can soft reset a running layer. Until technical debt TD-3 is paid, a soft reset while AXI bursts are in flight can hand stale read data to the engine's next command ([axi-ddr-master.md TD-3](axi-ddr-master.md#td-3-soft-reset-while-a-burst-is-in-flight)).
 - **Unused bits.** Bits outside the listed field do not exist and read 0. FY, FX and STRIDE at 0 and LANES at 0 reach the datapath as 1, lanes above 16 as 16, so an unprogrammed register can never give an illegal configuration. The register still reads back what was written.
 - **Polling.** Poll STATUS.done, not "not busy": busy may rise a clock or two after the start write. Done is cleared by the start, so it is safe to poll right after.
+- **Version.** Read VERSION once before the first layer. At 0 the driver uploads weights and bias to DDR and writes their addresses to W_BASE and B_BASE; at 2 it uploads nothing and writes the ROM offsets of the layer (`rom_map.txt`), so one driver runs both bitstreams. An offset outside the ROM sets STATUS.error with done.
 - **Unmapped offsets.** Reads return 0, writes are ignored, both answer OKAY (no SLVERR).
 - **Interrupt.** None in this version, polling only.
 

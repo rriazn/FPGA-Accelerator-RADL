@@ -16,10 +16,10 @@ entity weight_rom is
         G_B_WORDS : positive -- B_ROM_WORDS
     );
     port (
-        i_clk : in  std_logic;
-        i_en : in  std_logic; -- 1 samples both addresses, 0 holds both outputs
-        i_w_addr : in  unsigned(AXI_ADDR_W - 1 downto 0); -- byte offset
-        i_b_addr : in  unsigned(AXI_ADDR_W - 1 downto 0); -- byte offset, bits 1:0 ignored
+        i_clk : in std_logic;
+        i_en : in std_logic; -- 1 samples both addresses, 0 holds both outputs
+        i_w_addr : in unsigned(AXI_ADDR_W - 1 downto 0); -- byte offset
+        i_b_addr : in unsigned(AXI_ADDR_W - 1 downto 0); -- byte offset, bits 1:0 ignored
         o_w_data : out act_t; -- clock after i_en, 0 if i_w_addr >= G_W_BYTES
         o_b_data : out acc_t -- clock after i_en, 0 if i_b_addr/4 >= G_B_WORDS
     );
@@ -55,11 +55,11 @@ architecture rtl of weight_rom is
     -- exactly G_W_BYTES non-empty lines, else elaboration fails (no silent ROM of zeros)
     impure function init_w return t_w_rom is
         file f : text;
-        variable v_st  : file_open_status;
-        variable v_l   : line;
-        variable v_v   : std_logic_vector(ACT_W - 1 downto 0);
+        variable v_st : file_open_status;
+        variable v_l : line;
+        variable v_v : std_logic_vector(ACT_W - 1 downto 0);
         variable v_rom : t_w_rom := (others => (others => '0'));
-        variable v_i   : natural := 0;
+        variable v_i : natural := 0;
     begin
         file_open(v_st, f, G_W_INIT, read_mode);
         assert v_st = open_ok report "weight_rom: cannot open " & G_W_INIT severity failure;
@@ -81,11 +81,11 @@ architecture rtl of weight_rom is
 
     impure function init_b return t_b_rom is
         file f : text;
-        variable v_st  : file_open_status;
-        variable v_l   : line;
-        variable v_v   : std_logic_vector(ACC_W - 1 downto 0);
+        variable v_st : file_open_status;
+        variable v_l : line;
+        variable v_v : std_logic_vector(ACC_W - 1 downto 0);
         variable v_rom : t_b_rom := (others => (others => '0'));
-        variable v_i   : natural := 0;
+        variable v_i : natural := 0;
     begin
         file_open(v_st, f, G_B_INIT, read_mode);
         assert v_st = open_ok report "weight_rom: cannot open " & G_B_INIT severity failure;

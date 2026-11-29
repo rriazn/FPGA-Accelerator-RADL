@@ -2,16 +2,16 @@
 -- axi_master_wr: AXI4 write master for one write requester (the result path), see docs/plans/axi-ddr-master.md
 -- section 7 and .gateflow/plans/axi-ddr-master.md section F6
 -- requester side: a command (beat-aligned byte address, len = beats - 1 of the whole transfer, up to 256 beats) and a
---   data stream (data, strobes, last on the command's last beat) with independent valid/ready handshakes; data may
---   come before its command, but the data of command k must not be held back until command k+1 is accepted
+-- data stream (data, strobes, last on the command's last beat) with independent valid/ready handshakes; data may
+-- come before its command, but the data of command k must not be held back until command k+1 is accepted
 -- the master splits each command into bursts with axi_pkg.burst_beats (never across a 4 KB page, at most G_MAX_BURST
---   beats) and issues AW for a burst only when all of its beats are in the W FIFO and not claimed by an earlier AW,
---   so the PS write path is never held open waiting for PL data; W does not wait for the AW handshake
+-- beats) and issues AW for a burst only when all of its beats are in the W FIFO and not claimed by an earlier AW,
+-- so the PS write path is never held open waiting for PL data; W does not wait for the AW handshake
 -- the master makes WLAST itself; the requester's i_wlast is only checked in simulation (A11)
 -- o_done pulses for one clock per command after the B of its final burst; o_error comes with it and is '1' when any
---   burst of the command answered SLVERR or DECERR (BRESP(1) = '1')
+-- burst of the command answered SLVERR or DECERR (BRESP(1) = '1')
 -- m_axi_awvalid and m_axi_wvalid come from axi_skid output registers, m_axi_bready is a flip-flop held at 1 after
---   reset, B is registered once before it is used; AWID is 0 (one write stream), AxSIZE is the full data width
+-- reset, B is registered once before it is used; AWID is 0 (one write stream), AxSIZE is the full data width
 -- at most G_MAX_OUTST bursts wait for their B; the FIFOs follow the sync_fifo contract (plan section F4)
 library ieee;
 use ieee.std_logic_1164.all;
@@ -22,111 +22,111 @@ use work.axi_pkg.all;
 
 entity axi_master_wr is
     generic (
-        G_ID_W       : positive := 2;                           -- same as the read master (one bundle)
-        G_DATA_W     : positive := AXI_DATA_W;
-        G_ADDR_W     : positive := AXI_ADDR_W;
-        G_MAX_BURST  : positive := AXI_MAX_BURST;               -- <= 256 (asserted)
-        G_MAX_OUTST  : positive := 8;                           -- AW bursts waiting for B (TD-1)
-        G_FIFO_BEATS : positive := 32;                          -- W data FIFO, >= G_MAX_BURST (asserted, TD-1)
-        G_AXCACHE    : std_logic_vector(3 downto 0) := AXI_AXCACHE
+        G_ID_W : positive := 2; -- same as the read master (one bundle)
+        G_DATA_W : positive := AXI_DATA_W;
+        G_ADDR_W : positive := AXI_ADDR_W;
+        G_MAX_BURST : positive := AXI_MAX_BURST; -- <= 256 (asserted)
+        G_MAX_OUTST : positive := 8; -- AW bursts waiting for B (TD-1)
+        G_FIFO_BEATS : positive := 32; -- W data FIFO, >= G_MAX_BURST (asserted, TD-1)
+        G_AXCACHE : std_logic_vector(3 downto 0) := AXI_AXCACHE
     );
     port (
-        i_clk, i_rst  : in  std_logic;
+        i_clk, i_rst : in std_logic;
         -- requester
-        i_cmd_valid   : in  std_logic;
-        o_cmd_ready   : out std_logic;                          -- FF
-        i_cmd_addr    : in  unsigned(G_ADDR_W-1 downto 0);      -- byte address, beat aligned
-        i_cmd_len     : in  unsigned(7 downto 0);               -- beats - 1 of the whole transfer, the master splits it
-        i_wdata_valid : in  std_logic;
-        o_wdata_ready : out std_logic;                          -- FF
-        i_wdata       : in  std_logic_vector(G_DATA_W-1 downto 0);
-        i_wstrb       : in  std_logic_vector(G_DATA_W/8-1 downto 0);
-        i_wlast       : in  std_logic;                          -- last beat of the command; only checked (A11)
-        o_done        : out std_logic;                          -- one clock per command, after the B of its final burst
-        o_error       : out std_logic;                          -- with o_done: BRESP(1) = '1' in any burst of the command
+        i_cmd_valid : in std_logic;
+        o_cmd_ready : out std_logic; -- FF
+        i_cmd_addr : in unsigned(G_ADDR_W-1 downto 0); -- byte address, beat aligned
+        i_cmd_len : in unsigned(7 downto 0); -- beats - 1 of the whole transfer, the master splits it
+        i_wdata_valid : in std_logic;
+        o_wdata_ready : out std_logic; -- FF
+        i_wdata : in std_logic_vector(G_DATA_W-1 downto 0);
+        i_wstrb : in std_logic_vector(G_DATA_W/8-1 downto 0);
+        i_wlast : in std_logic; -- last beat of the command; only checked (A11)
+        o_done : out std_logic; -- one clock per command, after the B of its final burst
+        o_error : out std_logic; -- with o_done: BRESP(1) = '1' in any burst of the command
         -- AXI4 AW
-        m_axi_awid    : out std_logic_vector(G_ID_W-1 downto 0);
-        m_axi_awaddr  : out std_logic_vector(G_ADDR_W-1 downto 0);
-        m_axi_awlen   : out std_logic_vector(7 downto 0);
-        m_axi_awsize  : out std_logic_vector(2 downto 0);
+        m_axi_awid : out std_logic_vector(G_ID_W-1 downto 0);
+        m_axi_awaddr : out std_logic_vector(G_ADDR_W-1 downto 0);
+        m_axi_awlen : out std_logic_vector(7 downto 0);
+        m_axi_awsize : out std_logic_vector(2 downto 0);
         m_axi_awburst : out std_logic_vector(1 downto 0);
-        m_axi_awlock  : out std_logic;
+        m_axi_awlock : out std_logic;
         m_axi_awcache : out std_logic_vector(3 downto 0);
-        m_axi_awprot  : out std_logic_vector(2 downto 0);
-        m_axi_awqos   : out std_logic_vector(3 downto 0);
+        m_axi_awprot : out std_logic_vector(2 downto 0);
+        m_axi_awqos : out std_logic_vector(3 downto 0);
         m_axi_awvalid : out std_logic;
-        m_axi_awready : in  std_logic;
+        m_axi_awready : in std_logic;
         -- AXI4 W
-        m_axi_wdata   : out std_logic_vector(G_DATA_W-1 downto 0);
-        m_axi_wstrb   : out std_logic_vector(G_DATA_W/8-1 downto 0);
-        m_axi_wlast   : out std_logic;
-        m_axi_wvalid  : out std_logic;
-        m_axi_wready  : in  std_logic;
+        m_axi_wdata : out std_logic_vector(G_DATA_W-1 downto 0);
+        m_axi_wstrb : out std_logic_vector(G_DATA_W/8-1 downto 0);
+        m_axi_wlast : out std_logic;
+        m_axi_wvalid : out std_logic;
+        m_axi_wready : in std_logic;
         -- AXI4 B
-        m_axi_bid     : in  std_logic_vector(G_ID_W-1 downto 0);
-        m_axi_bresp   : in  std_logic_vector(1 downto 0);
-        m_axi_bvalid  : in  std_logic;
-        m_axi_bready  : out std_logic
+        m_axi_bid : in std_logic_vector(G_ID_W-1 downto 0);
+        m_axi_bresp : in std_logic_vector(1 downto 0);
+        m_axi_bvalid : in std_logic;
+        m_axi_bready : out std_logic
     );
 end entity axi_master_wr;
 
 architecture rtl of axi_master_wr is
     constant C_BYTES : positive := G_DATA_W / 8;
     constant C_OFF_W : natural := clog2(C_BYTES);
-    constant C_WF_W  : positive := G_DATA_W + C_BYTES;          -- W FIFO word: data & strobes
-    constant C_AW_W  : positive := G_ADDR_W + 8;                -- AW skid word: address & len
-    constant C_W_W   : positive := G_DATA_W + C_BYTES + 1;      -- W skid word: data & strobes & last
+    constant C_WF_W : positive := G_DATA_W + C_BYTES; -- W FIFO word: data & strobes
+    constant C_AW_W : positive := G_ADDR_W + 8; -- AW skid word: address & len
+    constant C_W_W : positive := G_DATA_W + C_BYTES + 1; -- W skid word: data & strobes & last
 
     type wstate_t is (W_IDLE, W_BURST);
 
     -- command slot and splitter
-    signal s_slot_v   : std_logic := '0';
-    signal s_cmd_rdy  : std_logic := '0';
-    signal s_addr     : unsigned(G_ADDR_W-1 downto 0) := (others => '0');
-    signal s_left     : natural range 0 to 256 := 0;            -- beats of the command not yet issued
-    signal s_n        : natural range 0 to 256 := 0;            -- beats of the next burst, registered
-    signal s_n_ok     : std_logic := '0';                       -- s_n belongs to the current slot contents
-    signal s_final    : std_logic;
-    signal s_issue    : std_logic;
-    signal s_len_v    : std_logic_vector(7 downto 0);
+    signal s_slot_v : std_logic := '0';
+    signal s_cmd_rdy : std_logic := '0';
+    signal s_addr : unsigned(G_ADDR_W-1 downto 0) := (others => '0');
+    signal s_left : natural range 0 to 256 := 0; -- beats of the command not yet issued
+    signal s_n : natural range 0 to 256 := 0; -- beats of the next burst, registered
+    signal s_n_ok : std_logic := '0'; -- s_n belongs to the current slot contents
+    signal s_final : std_logic;
+    signal s_issue : std_logic;
+    signal s_len_v : std_logic_vector(7 downto 0);
     -- accounting
-    signal s_claimed  : natural range 0 to G_FIFO_BEATS := 0;   -- W FIFO beats owned by issued AWs
-    signal s_outst    : natural range 0 to G_MAX_OUTST := 0;    -- issued bursts waiting for B
+    signal s_claimed : natural range 0 to G_FIFO_BEATS := 0; -- W FIFO beats owned by issued AWs
+    signal s_outst : natural range 0 to G_MAX_OUTST := 0; -- issued bursts waiting for B
     -- W data FIFO
-    signal s_wf_din   : std_logic_vector(C_WF_W-1 downto 0);
-    signal s_wf_dout  : std_logic_vector(C_WF_W-1 downto 0);
-    signal s_wf_wrdy  : std_logic;
+    signal s_wf_din : std_logic_vector(C_WF_W-1 downto 0);
+    signal s_wf_dout : std_logic_vector(C_WF_W-1 downto 0);
+    signal s_wf_wrdy : std_logic;
     signal s_wf_valid : std_logic;
     signal s_wf_count : natural range 0 to G_FIFO_BEATS;
     -- burst length queue (W emitter) and final-burst tag queue (o_done)
-    signal s_lenq_wrdy  : std_logic;
+    signal s_lenq_wrdy : std_logic;
     signal s_lenq_valid : std_logic;
-    signal s_lenq_dout  : std_logic_vector(7 downto 0);
-    signal s_lenq_pop   : std_logic;
-    signal s_dq_din     : std_logic_vector(0 downto 0);
-    signal s_dq_dout    : std_logic_vector(0 downto 0);
-    signal s_dq_wrdy    : std_logic;
-    signal s_dq_valid   : std_logic;
+    signal s_lenq_dout : std_logic_vector(7 downto 0);
+    signal s_lenq_pop : std_logic;
+    signal s_dq_din : std_logic_vector(0 downto 0);
+    signal s_dq_dout : std_logic_vector(0 downto 0);
+    signal s_dq_wrdy : std_logic;
+    signal s_dq_valid : std_logic;
     -- AW and W skids
-    signal s_aw_din   : std_logic_vector(C_AW_W-1 downto 0);
-    signal s_aw_dout  : std_logic_vector(C_AW_W-1 downto 0);
-    signal s_aw_rdy   : std_logic;
-    signal s_w_din    : std_logic_vector(C_W_W-1 downto 0);
-    signal s_w_dout   : std_logic_vector(C_W_W-1 downto 0);
-    signal s_w_rdy    : std_logic;
-    signal s_w_push   : std_logic;
-    signal s_w_last   : std_logic;
+    signal s_aw_din : std_logic_vector(C_AW_W-1 downto 0);
+    signal s_aw_dout : std_logic_vector(C_AW_W-1 downto 0);
+    signal s_aw_rdy : std_logic;
+    signal s_w_din : std_logic_vector(C_W_W-1 downto 0);
+    signal s_w_dout : std_logic_vector(C_W_W-1 downto 0);
+    signal s_w_rdy : std_logic;
+    signal s_w_push : std_logic;
+    signal s_w_last : std_logic;
     -- W emitter
-    signal s_wstate   : wstate_t := W_IDLE;
-    signal s_cnt      : natural range 0 to 255 := 0;            -- beats left in the burst after the current one
+    signal s_wstate : wstate_t := W_IDLE;
+    signal s_cnt : natural range 0 to 255 := 0; -- beats left in the burst after the current one
     -- B
-    signal s_bready   : std_logic := '0';
-    signal s_b_v      : std_logic := '0';
-    signal s_b_id     : std_logic_vector(G_ID_W-1 downto 0) := (others => '0');
-    signal s_b_resp   : std_logic_vector(1 downto 0) := "00";
-    signal s_err_acc  : std_logic := '0';
-    signal s_done     : std_logic := '0';
-    signal s_error    : std_logic := '0';
+    signal s_bready : std_logic := '0';
+    signal s_b_v : std_logic := '0';
+    signal s_b_id : std_logic_vector(G_ID_W-1 downto 0) := (others => '0');
+    signal s_b_resp : std_logic_vector(1 downto 0) := "00";
+    signal s_err_acc : std_logic := '0';
+    signal s_done : std_logic := '0';
+    signal s_error : std_logic := '0';
 begin
     assert G_ID_W <= AXI_ID_W_MAX report "axi_master_wr: G_ID_W is wider than the port's ID" severity failure;
     assert G_MAX_BURST <= 256 report "axi_master_wr: G_MAX_BURST must be at most 256" severity failure;
@@ -161,15 +161,15 @@ begin
             G_DEPTH => G_FIFO_BEATS
         )
         port map (
-            i_clk      => i_clk,
-            i_rst      => i_rst,
+            i_clk => i_clk,
+            i_rst => i_rst,
             i_wr_valid => i_wdata_valid,
             o_wr_ready => s_wf_wrdy,
-            i_wr_data  => s_wf_din,
+            i_wr_data => s_wf_din,
             o_rd_valid => s_wf_valid,
             i_rd_ready => s_w_push,
-            o_rd_data  => s_wf_dout,
-            o_count    => s_wf_count
+            o_rd_data => s_wf_dout,
+            o_count => s_wf_count
         );
 
     u_lenq : entity work.sync_fifo
@@ -178,15 +178,15 @@ begin
             G_DEPTH => G_MAX_OUTST
         )
         port map (
-            i_clk      => i_clk,
-            i_rst      => i_rst,
+            i_clk => i_clk,
+            i_rst => i_rst,
             i_wr_valid => s_issue,
             o_wr_ready => s_lenq_wrdy,
-            i_wr_data  => s_len_v,
+            i_wr_data => s_len_v,
             o_rd_valid => s_lenq_valid,
             i_rd_ready => s_lenq_pop,
-            o_rd_data  => s_lenq_dout,
-            o_count    => open
+            o_rd_data => s_lenq_dout,
+            o_count => open
         );
 
     u_dq : entity work.sync_fifo
@@ -195,15 +195,15 @@ begin
             G_DEPTH => G_MAX_OUTST
         )
         port map (
-            i_clk      => i_clk,
-            i_rst      => i_rst,
+            i_clk => i_clk,
+            i_rst => i_rst,
             i_wr_valid => s_issue,
             o_wr_ready => s_dq_wrdy,
-            i_wr_data  => s_dq_din,
+            i_wr_data => s_dq_din,
             o_rd_valid => s_dq_valid,
             i_rd_ready => s_b_v,
-            o_rd_data  => s_dq_dout,
-            o_count    => open
+            o_rd_data => s_dq_dout,
+            o_count => open
         );
 
     u_aw : entity work.axi_skid
@@ -211,14 +211,14 @@ begin
             G_WIDTH => C_AW_W
         )
         port map (
-            i_clk   => i_clk,
-            i_rst   => i_rst,
+            i_clk => i_clk,
+            i_rst => i_rst,
             i_valid => s_issue,
             o_ready => s_aw_rdy,
-            i_data  => s_aw_din,
+            i_data => s_aw_din,
             o_valid => m_axi_awvalid,
             i_ready => m_axi_awready,
-            o_data  => s_aw_dout
+            o_data => s_aw_dout
         );
 
     u_w : entity work.axi_skid
@@ -226,14 +226,14 @@ begin
             G_WIDTH => C_W_W
         )
         port map (
-            i_clk   => i_clk,
-            i_rst   => i_rst,
+            i_clk => i_clk,
+            i_rst => i_rst,
             i_valid => s_w_push,
             o_ready => s_w_rdy,
-            i_data  => s_w_din,
+            i_data => s_w_din,
             o_valid => m_axi_wvalid,
             i_ready => m_axi_wready,
-            o_data  => s_w_dout
+            o_data => s_w_dout
         );
 
     -- AXI fields: constants, or straight from the skid output registers
@@ -252,13 +252,13 @@ begin
     m_axi_bready <= s_bready;
 
     process(i_clk)
-        variable v_accept  : boolean;
-        variable v_issue   : boolean;
-        variable v_slot_v  : std_logic;
+        variable v_accept : boolean;
+        variable v_issue : boolean;
+        variable v_slot_v : std_logic;
         variable v_claimed : integer;
-        variable v_outst   : integer;
-        variable v_err     : std_logic;
-        variable v_end     : unsigned(G_ADDR_W downto 0);
+        variable v_outst : integer;
+        variable v_err : std_logic;
+        variable v_end : unsigned(G_ADDR_W downto 0);
     begin
         if rising_edge(i_clk) then
             v_accept := i_cmd_valid = '1' and s_cmd_rdy = '1';

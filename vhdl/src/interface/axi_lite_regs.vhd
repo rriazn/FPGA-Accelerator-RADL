@@ -1,8 +1,9 @@
 -- Author: Roman Riazanov
 -- axi_lite_regs: AXI4-Lite slave holding the layer registers, register map in docs/plans/axi-interfaces.md
 -- byte offsets: 00 CTRL, 04 STATUS, 08 C, 0C K, 10 H, 14 W, 18 FY, 1C FX, 20 STRIDE, 24 PAD,
---               28 IN_LANES, 2C OUT_LANES, 30 IN_BASE, 34 W_BASE, 38 B_BASE, 3C OUT_BASE, 40 CYCLES (read only)
--- offsets 44 to 7F are reserved, 80 and up is for the fused requant registers of step 4.6
+-- 28 IN_LANES, 2C OUT_LANES, 30 IN_BASE, 34 W_BASE, 38 B_BASE, 3C OUT_BASE, 40 CYCLES (read only),
+-- 44 VERSION (read only, G_VERSION: 0 = weights and bias in DDR, 2 = in on-chip ROMs, W_BASE and B_BASE are ROM offsets)
+-- offsets 48 to 7F are reserved, 80 and up is for the fused requant registers of step 4.6
 -- CTRL (write only, reads 0): bit 0 start, bit 1 soft reset (wins over start), takes effect when wstrb(0) is set
 -- STATUS (read only): bit 0 busy, bit 1 done, bit 2 error
 -- layer registers are locked while i_busy = 1, the write is still answered with OKAY
@@ -18,56 +19,58 @@ use work.camus_pkg.all;
 
 entity axi_lite_regs is
     generic (
-        G_ADDR_W : natural := 8    -- byte address bits of the register space, at least 7
+        G_ADDR_W : natural := 8; -- byte address bits of the register space, at least 7
+        G_VERSION : natural range 0 to 255 := 0 -- value of the read only VERSION register at 44
     );
     port (
         i_clk, i_rst : in std_logic;
         -- AXI4-Lite slave
-        s_axi_awaddr  : in  std_logic_vector(G_ADDR_W-1 downto 0);
-        s_axi_awvalid : in  std_logic;
+        s_axi_awaddr : in std_logic_vector(G_ADDR_W-1 downto 0);
+        s_axi_awvalid : in std_logic;
         s_axi_awready : out std_logic;
-        s_axi_wdata   : in  std_logic_vector(31 downto 0);
-        s_axi_wstrb   : in  std_logic_vector(3 downto 0);
-        s_axi_wvalid  : in  std_logic;
-        s_axi_wready  : out std_logic;
-        s_axi_bresp   : out std_logic_vector(1 downto 0);
-        s_axi_bvalid  : out std_logic;
-        s_axi_bready  : in  std_logic;
-        s_axi_araddr  : in  std_logic_vector(G_ADDR_W-1 downto 0);
-        s_axi_arvalid : in  std_logic;
+        s_axi_wdata : in std_logic_vector(31 downto 0);
+        s_axi_wstrb : in std_logic_vector(3 downto 0);
+        s_axi_wvalid : in std_logic;
+        s_axi_wready : out std_logic;
+        s_axi_bresp : out std_logic_vector(1 downto 0);
+        s_axi_bvalid : out std_logic;
+        s_axi_bready : in std_logic;
+        s_axi_araddr : in std_logic_vector(G_ADDR_W-1 downto 0);
+        s_axi_arvalid : in std_logic;
         s_axi_arready : out std_logic;
-        s_axi_rdata   : out std_logic_vector(31 downto 0);
-        s_axi_rresp   : out std_logic_vector(1 downto 0);
-        s_axi_rvalid  : out std_logic;
-        s_axi_rready  : in  std_logic;
+        s_axi_rdata : out std_logic_vector(31 downto 0);
+        s_axi_rresp : out std_logic_vector(1 downto 0);
+        s_axi_rvalid : out std_logic;
+        s_axi_rready : in std_logic;
         -- to the accelerator
-        o_cfg      : out layer_cfg_t;
-        o_start    : out std_logic;                -- one clock pulse when CTRL.start is written
-        o_soft_rst : out std_logic;                -- one clock pulse when CTRL.soft_rst is written
-        i_busy, i_done, i_error : in std_logic;    -- shown in STATUS, done and error are sticky here
-        i_cycles   : in unsigned(31 downto 0)      -- shown in CYCLES
+        o_cfg : out layer_cfg_t;
+        o_start : out std_logic; -- one clock pulse when CTRL.start is written
+        o_soft_rst : out std_logic; -- one clock pulse when CTRL.soft_rst is written
+        i_busy, i_done, i_error : in std_logic; -- shown in STATUS, done and error are sticky here
+        i_cycles : in unsigned(31 downto 0) -- shown in CYCLES
     );
 end entity axi_lite_regs;
 
 architecture rtl of axi_lite_regs is
     -- word index of a register, byte offset divided by 4
-    constant R_CTRL      : natural := 0;
-    constant R_STATUS    : natural := 1;
-    constant R_C         : natural := 2;
-    constant R_K         : natural := 3;
-    constant R_H         : natural := 4;
-    constant R_W         : natural := 5;
-    constant R_FY        : natural := 6;
-    constant R_FX        : natural := 7;
-    constant R_STRIDE    : natural := 8;
-    constant R_PAD       : natural := 9;
-    constant R_IN_LANES  : natural := 10;
+    constant R_CTRL : natural := 0;
+    constant R_STATUS : natural := 1;
+    constant R_C : natural := 2;
+    constant R_K : natural := 3;
+    constant R_H : natural := 4;
+    constant R_W : natural := 5;
+    constant R_FY : natural := 6;
+    constant R_FX : natural := 7;
+    constant R_STRIDE : natural := 8;
+    constant R_PAD : natural := 9;
+    constant R_IN_LANES : natural := 10;
     constant R_OUT_LANES : natural := 11;
-    constant R_IN_BASE   : natural := 12;
-    constant R_W_BASE    : natural := 13;
-    constant R_B_BASE    : natural := 14;
-    constant R_OUT_BASE  : natural := 15;
-    constant R_CYCLES    : natural := 16;
+    constant R_IN_BASE : natural := 12;
+    constant R_W_BASE : natural := 13;
+    constant R_B_BASE : natural := 14;
+    constant R_OUT_BASE : natural := 15;
+    constant R_CYCLES : natural := 16;
+    constant R_VERSION : natural := 17;
 
     subtype word_t is std_logic_vector(31 downto 0);
     type regs_t is array (R_C to R_OUT_BASE) of word_t;
@@ -83,14 +86,14 @@ architecture rtl of axi_lite_regs is
     signal s_regs : regs_t := (others => (others => '0'));
 
     signal s_wr_ready : std_logic := '0';
-    signal s_bvalid   : std_logic := '0';
+    signal s_bvalid : std_logic := '0';
     signal s_rd_ready : std_logic := '0';
-    signal s_rvalid   : std_logic := '0';
-    signal s_rdata    : word_t := (others => '0');
-    signal s_start    : std_logic := '0';
+    signal s_rvalid : std_logic := '0';
+    signal s_rdata : word_t := (others => '0');
+    signal s_start : std_logic := '0';
     signal s_soft_rst : std_logic := '0';
-    signal s_done     : std_logic := '0';
-    signal s_error    : std_logic := '0';
+    signal s_done : std_logic := '0';
+    signal s_error : std_logic := '0';
 
     -- old value with the strobed bytes replaced, only the existing bits of the register are kept
     function merge(old, new_v, mask : word_t; strb : std_logic_vector(3 downto 0)) return word_t is
@@ -216,6 +219,8 @@ begin
                     s_rdata <= v_status;
                 elsif v_idx = R_CYCLES then
                     s_rdata <= std_logic_vector(i_cycles);
+                elsif v_idx = R_VERSION then
+                    s_rdata <= std_logic_vector(to_unsigned(G_VERSION, 32));
                 elsif v_idx >= R_C and v_idx <= R_OUT_BASE then
                     s_rdata <= s_regs(v_idx);
                 else

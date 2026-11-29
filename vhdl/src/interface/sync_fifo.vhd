@@ -1,12 +1,12 @@
 -- Author: Olimjon Mirzayusupov
 -- sync_fifo: synchronous first-word-fall-through FIFO with a registered output, used inside axi_master_rd / axi_master_wr
 -- contract (the masters rely on it, see .gateflow/plans/axi-ddr-master.md section F4):
---   a word written at edge E into an empty FIFO is on o_rd_data with o_rd_valid = '1' from edge E+1 (bypass)
---   o_count is the number of words held, output register included, updated at the same edge as the write or pop
---   o_wr_ready is '1' when the count after the current edge is below G_DEPTH
---   o_wr_ready, o_rd_valid, o_rd_data and o_count all come straight from flip-flops
---   a write and a read are valid/ready handshakes; i_wr_valid while o_wr_ready = '0' is a stall, not a write
---   one word per clock when G_DEPTH >= 2 and both sides are ready, one word per two clocks when G_DEPTH = 1
+-- a word written at edge E into an empty FIFO is on o_rd_data with o_rd_valid = '1' from edge E+1 (bypass)
+-- o_count is the number of words held, output register included, updated at the same edge as the write or pop
+-- o_wr_ready is '1' when the count after the current edge is below G_DEPTH
+-- o_wr_ready, o_rd_valid, o_rd_data and o_count all come straight from flip-flops
+-- a write and a read are valid/ready handshakes; i_wr_valid while o_wr_ready = '0' is a stall, not a write
+-- one word per clock when G_DEPTH >= 2 and both sides are ready, one word per two clocks when G_DEPTH = 1
 -- storage: an array with asynchronous read (LUTRAM) in front of the output register, meant for depths up to about 64
 library ieee;
 use ieee.std_logic_1164.all;
@@ -15,17 +15,17 @@ use ieee.numeric_std.all;
 entity sync_fifo is
     generic (
         G_WIDTH : positive;
-        G_DEPTH : positive     -- words, output register included
+        G_DEPTH : positive -- words, output register included
     );
     port (
         i_clk, i_rst : in std_logic;
-        i_wr_valid   : in  std_logic;
-        o_wr_ready   : out std_logic;
-        i_wr_data    : in  std_logic_vector(G_WIDTH-1 downto 0);
-        o_rd_valid   : out std_logic;
-        i_rd_ready   : in  std_logic;
-        o_rd_data    : out std_logic_vector(G_WIDTH-1 downto 0);
-        o_count      : out natural range 0 to G_DEPTH
+        i_wr_valid : in std_logic;
+        o_wr_ready : out std_logic;
+        i_wr_data : in std_logic_vector(G_WIDTH-1 downto 0);
+        o_rd_valid : out std_logic;
+        i_rd_ready : in std_logic;
+        o_rd_data : out std_logic_vector(G_WIDTH-1 downto 0);
+        o_count : out natural range 0 to G_DEPTH
     );
 end entity sync_fifo;
 
@@ -42,14 +42,14 @@ architecture rtl of sync_fifo is
     constant C_MEM_DEPTH : positive := max_pos(G_DEPTH - 1, 1);
     type mem_t is array (0 to C_MEM_DEPTH-1) of std_logic_vector(G_WIDTH-1 downto 0);
 
-    signal s_mem     : mem_t;
-    signal s_wp      : natural range 0 to C_MEM_DEPTH-1 := 0;
-    signal s_rp      : natural range 0 to C_MEM_DEPTH-1 := 0;
+    signal s_mem : mem_t;
+    signal s_wp : natural range 0 to C_MEM_DEPTH-1 := 0;
+    signal s_rp : natural range 0 to C_MEM_DEPTH-1 := 0;
     signal s_mem_cnt : natural range 0 to C_MEM_DEPTH := 0;
-    signal s_out_v   : std_logic := '0';
-    signal s_out_d   : std_logic_vector(G_WIDTH-1 downto 0) := (others => '0');
-    signal s_count   : natural range 0 to G_DEPTH := 0;
-    signal s_wr_rdy  : std_logic := '0';
+    signal s_out_v : std_logic := '0';
+    signal s_out_d : std_logic_vector(G_WIDTH-1 downto 0) := (others => '0');
+    signal s_count : natural range 0 to G_DEPTH := 0;
+    signal s_wr_rdy : std_logic := '0';
 begin
     o_wr_ready <= s_wr_rdy;
     o_rd_valid <= s_out_v;

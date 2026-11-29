@@ -1,15 +1,15 @@
 -- Author: Olimjon Mirzayusupov
 -- self-checking unit test for axi_skid (two-entry register slice, .gateflow/plans/axi-ddr-master.md section F3)
 -- a two-word model is compared at every rising edge with the outputs left by the previous edge:
---   o_valid = (words held > 0), o_data = oldest word, o_ready = (words held < 2)
+-- o_valid = (words held > 0), o_data = oldest word, o_ready = (words held < 2)
 -- so nothing is lost or duplicated, the order is kept and o_data stays stable while o_valid and not i_ready;
 -- a monitor checks that o_valid, o_ready and o_data only change right after a rising edge (flip-flops, requirement R2)
 -- phases: reset, full-speed streaming (one transfer per clock), stall and release (state TWO), random traffic,
 -- reset while holding data; the source holds valid and data until accepted, as an AXI master must
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e):
---   ghdl -a --std=08 --workdir=<dir> src/interface/axi_skid.vhd tests/unit/interface/tb_axi_skid.vhd
---   ghdl -e --std=08 --workdir=<dir> tb_axi_skid
---   ghdl -r --std=08 --workdir=<dir> tb_axi_skid -gG_SEED=3
+-- ghdl -a --std=08 --workdir=<dir> src/interface/axi_skid.vhd tests/unit/interface/tb_axi_skid.vhd
+-- ghdl -e --std=08 --workdir=<dir> tb_axi_skid
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_skid -gG_SEED=3
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -17,24 +17,24 @@ use ieee.math_real.all;
 
 entity tb_axi_skid is
     generic (
-        G_SEED   : positive := 1;
-        G_RANDOM : natural := 20000      -- clocks of random traffic
+        G_SEED : positive := 1;
+        G_RANDOM : natural := 20000 -- clocks of random traffic
     );
 end entity tb_axi_skid;
 
 architecture sim of tb_axi_skid is
     constant C_PERIOD : time := 5 ns;
-    constant C_WIDTH  : positive := 16;
-    constant C_DEPTH  : positive := 2;
+    constant C_WIDTH : positive := 16;
+    constant C_DEPTH : positive := 2;
 
-    signal s_clk      : std_logic := '0';
-    signal s_rst      : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_in_valid : std_logic := '0';
     signal s_in_ready : std_logic;
-    signal s_in_data  : std_logic_vector(C_WIDTH-1 downto 0) := (others => '0');
+    signal s_in_data : std_logic_vector(C_WIDTH-1 downto 0) := (others => '0');
     signal s_out_valid : std_logic;
     signal s_out_ready : std_logic := '0';
-    signal s_out_data  : std_logic_vector(C_WIDTH-1 downto 0);
+    signal s_out_data : std_logic_vector(C_WIDTH-1 downto 0);
     signal s_finished : boolean := false;
 begin
     s_clk <= not s_clk after C_PERIOD / 2 when not s_finished;
@@ -44,14 +44,14 @@ begin
             G_WIDTH => C_WIDTH
         )
         port map (
-            i_clk   => s_clk,
-            i_rst   => s_rst,
+            i_clk => s_clk,
+            i_rst => s_rst,
             i_valid => s_in_valid,
             o_ready => s_in_ready,
-            i_data  => s_in_data,
+            i_data => s_in_data,
             o_valid => s_out_valid,
             i_ready => s_out_ready,
-            o_data  => s_out_data
+            o_data => s_out_data
         );
 
     -- o_valid, o_ready and o_data come from flip-flops: they may only change in the delta cycles of a rising edge
@@ -65,16 +65,16 @@ begin
 
     process
         type model_t is array (0 to C_DEPTH-1) of std_logic_vector(C_WIDTH-1 downto 0);
-        variable v_q      : model_t;
-        variable v_head   : natural range 0 to C_DEPTH-1 := 0;
-        variable v_n      : natural range 0 to C_DEPTH := 0;
-        variable v_next   : natural := 0;
+        variable v_q : model_t;
+        variable v_head : natural range 0 to C_DEPTH-1 := 0;
+        variable v_n : natural range 0 to C_DEPTH := 0;
+        variable v_next : natural := 0;
         variable v_errors : natural := 0;
-        variable v_seed1  : positive := G_SEED;
-        variable v_seed2  : positive := 4242;
-        variable v_outs   : natural := 0;
-        variable v_two    : natural := 0;
-        variable v_start  : natural;
+        variable v_seed1 : positive := G_SEED;
+        variable v_seed2 : positive := 4242;
+        variable v_outs : natural := 0;
+        variable v_two : natural := 0;
+        variable v_start : natural;
 
         procedure check(cond : boolean; msg : string) is
         begin
@@ -144,7 +144,7 @@ begin
         wait until falling_edge(s_clk);
         check(s_in_ready = '0' and s_out_valid = '0', "outputs during reset");
         s_rst <= '0';
-        wait until rising_edge(s_clk);    -- first edge out of reset, o_ready rises here
+        wait until rising_edge(s_clk); -- first edge out of reset, o_ready rises here
         wait until falling_edge(s_clk);
 
         -- full-speed streaming: one transfer per clock

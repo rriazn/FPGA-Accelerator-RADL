@@ -4,8 +4,8 @@
 -- conv_engine_v1 later wraps this core with the AXI master
 -- a layer starts with layer_setup (about max(oh, ow) + 6 clocks, no terms), i_cfg is latched at start
 -- i_ce freezes the whole core, the read ports behave like a BRAM with an enable:
---   i_ce = 1: the address is sampled and the data shows up in the next cycle
---   i_ce = 0: nothing moves, the data inputs must keep the value of the last i_ce = 1 cycle
+-- i_ce = 1: the address is sampled and the data shows up in the next cycle
+-- i_ce = 0: nothing moves, the data inputs must keep the value of the last i_ce = 1 cycle
 -- o_out_we is a one cycle strobe that cannot be stalled, the writer must absorb it
 library ieee;
 use ieee.numeric_std.all;

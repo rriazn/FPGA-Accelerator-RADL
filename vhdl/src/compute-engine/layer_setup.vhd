@@ -11,23 +11,23 @@ use work.camus_pkg.all;
 entity layer_setup is
     port (
         i_clk, i_rst : in std_logic;
-        i_cfg   : in layer_cfg_t;
-        i_start : in std_logic;     -- latch i_cfg and compute, ignored while busy
-        o_busy  : out std_logic;
-        o_done  : out std_logic;    -- one clock, o_cfg and o_const hold from here until the next start
-        o_cfg   : out layer_cfg_t;  -- i_cfg as latched at start
+        i_cfg : in layer_cfg_t;
+        i_start : in std_logic; -- latch i_cfg and compute, ignored while busy
+        o_busy : out std_logic;
+        o_done : out std_logic; -- one clock, o_cfg and o_const hold from here until the next start
+        o_cfg : out layer_cfg_t; -- i_cfg as latched at start
         o_const : out addr_const_t
     );
 end entity layer_setup;
 
 architecture rtl of layer_setup is
     subtype addr_t is unsigned(AXI_ADDR_W-1 downto 0);
-    subtype dim_t is natural range 0 to 2**17 - 1;   -- h + 2*pad fits 17 bits (16 bit registers)
+    subtype dim_t is natural range 0 to 2**17 - 1; -- h + 2*pad fits 17 bits (16 bit registers)
 
     type t_state is (S_IDLE, S_DIV, S_MUL1, S_MUL2, S_MUL3, S_MUL4);
     signal s_state : t_state;
-    signal s_done  : std_logic;
-    signal s_cfg   : layer_cfg_t;
+    signal s_done : std_logic;
+    signal s_cfg : layer_cfg_t;
     signal s_const : addr_const_t;
 
     -- divider: remainder and quotient of (h + 2*pad - fy) / stride, same for x

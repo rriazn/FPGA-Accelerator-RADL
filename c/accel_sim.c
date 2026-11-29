@@ -5,14 +5,14 @@
 #include "accel_regs.h"
 #include "accel_sim.h"
 
-#define ARENA_PHYS 0x10000000u   /* fake physical address of the arena */
-#define LATENCY_POLLS 3          /* STATUS reads that show busy after a start */
+#define ARENA_PHYS 0x10000000u /* fake physical address of the arena */
+#define LATENCY_POLLS 3 /* STATUS reads that show busy after a start */
 #define N_REGS 17
 
 struct sim {
     uint8_t *mem;
     size_t size, used;
-    uint32_t regs[N_REGS];       /* word index = byte offset / 4, CTRL and STATUS are not stored */
+    uint32_t regs[N_REGS]; /* word index = byte offset / 4, CTRL and STATUS are not stored */
     int busy, done, error, polls_left;
     uint32_t cycles;
     unsigned long layers;

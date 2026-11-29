@@ -3,8 +3,8 @@
  * Weights, layer table and test set are read at runtime from the Python export directory.
  * Bit-exact to python/quantize.py; the run fails if any logit differs from test_logits.bin.
  *
- *   camus_naive <export_dir> [reps] [frames]     reps = passes over the test set (default 1; use more for power runs)
- *                                                frames = use only the first N test frames (default all; for quick checks)
+ * camus_naive <export_dir> [reps] [frames] reps = passes over the test set (default 1; use more for power runs)
+ * frames = use only the first N test frames (default all; for quick checks)
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -33,9 +33,9 @@ package body rom_image_pkg is
 
     -- idx-th (0-based) blank separated token of s, empty if there is none
     function token(s : string; idx : natural) return string is
-        variable v_i   : integer := s'left;
-        variable v_n   : natural := 0;
-        variable v_lo  : integer;
+        variable v_i : integer := s'left;
+        variable v_n : natural := 0;
+        variable v_lo : integer;
     begin
         while v_i <= s'right loop
             while v_i <= s'right and (s(v_i) = ' ' or s(v_i) = HT or s(v_i) = CR or s(v_i) = LF) loop
@@ -56,11 +56,11 @@ package body rom_image_pkg is
 
     impure function read_i8_mem(path : string; n : positive) return i8_vec is
         file f : text;
-        variable v_st  : file_open_status;
-        variable v_l   : line;
-        variable v_v   : std_logic_vector(7 downto 0);
+        variable v_st : file_open_status;
+        variable v_l : line;
+        variable v_v : std_logic_vector(7 downto 0);
         variable v_mem : i8_vec(0 to n - 1);
-        variable v_i   : natural := 0;
+        variable v_i : natural := 0;
     begin
         file_open(v_st, f, path, read_mode);
         assert v_st = open_ok report "cannot open " & path severity failure;
@@ -81,11 +81,11 @@ package body rom_image_pkg is
 
     impure function read_i32_mem(path : string; n : positive) return i32_vec is
         file f : text;
-        variable v_st  : file_open_status;
-        variable v_l   : line;
-        variable v_v   : std_logic_vector(31 downto 0);
+        variable v_st : file_open_status;
+        variable v_l : line;
+        variable v_v : std_logic_vector(31 downto 0);
         variable v_mem : i32_vec(0 to n - 1);
-        variable v_i   : natural := 0;
+        variable v_i : natural := 0;
     begin
         file_open(v_st, f, path, read_mode);
         assert v_st = open_ok report "cannot open " & path severity failure;
@@ -106,8 +106,8 @@ package body rom_image_pkg is
 
     procedure rom_map_lookup(path, name : string; variable w_off, b_off : out natural) is
         file f : text;
-        variable v_st    : file_open_status;
-        variable v_l     : line;
+        variable v_st : file_open_status;
+        variable v_l : line;
         variable v_found : boolean := false;
     begin
         file_open(v_st, f, path, read_mode);

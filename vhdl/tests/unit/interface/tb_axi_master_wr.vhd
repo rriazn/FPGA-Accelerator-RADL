@@ -1,15 +1,15 @@
 -- Author: Olimjon Mirzayusupov
 -- self-checking testbench for axi_master_wr against axi_mem_model (.gateflow/plans/axi-ddr-master.md, write master
 -- test matrix w1..w5, selected with G_CFG)
---   w1 (G_CFG=1, 64 bit): v1 shape, single-beat commands with a 4-byte strobe in a random lane, command and data
---      presented together, the next command only after o_done (like conv_engine_v1)
---   w2 (G_CFG=2, 64 bit): random lengths 1..256 at addresses near 4 KB edges, random strobes, up to 6 commands in
---      flight, random WREADY and B delay, DUT G_MAX_OUTST = 4 so the limit is reached
---   w3 (G_CFG=3, 64 bit): ordering per command: together, command first, data first; the data of command k+1 is sent
---      before command k is done
---   w4 (G_CFG=4, 64 bit): SLVERR in the first, a middle and the final burst of split commands, mixed with clean
---      commands; o_error must come with exactly the erroring command's o_done
---   w5 (G_CFG=5, 128 bit): w2 at the Ultra96 width
+-- w1 (G_CFG=1, 64 bit): v1 shape, single-beat commands with a 4-byte strobe in a random lane, command and data
+-- presented together, the next command only after o_done (like conv_engine_v1)
+-- w2 (G_CFG=2, 64 bit): random lengths 1..256 at addresses near 4 KB edges, random strobes, up to 6 commands in
+-- flight, random WREADY and B delay, DUT G_MAX_OUTST = 4 so the limit is reached
+-- w3 (G_CFG=3, 64 bit): ordering per command: together, command first, data first; the data of command k+1 is sent
+-- before command k is done
+-- w4 (G_CFG=4, 64 bit): SLVERR in the first, a middle and the final burst of split commands, mixed with clean
+-- commands; o_error must come with exactly the erroring command's o_done
+-- w5 (G_CFG=5, 128 bit): w2 at the Ultra96 width
 -- every command's parameters, data and strobes are a hash of (command index, beat, G_SEED), so the drivers and the
 -- checkers recompute them independently; command and data have independent handshakes and random delays
 -- checks: every AW burst equals a beat-by-beat reference split (4 KB pages, 16 beats), AWID 0, full size, INCR;
@@ -22,15 +22,15 @@
 -- back-to-back W bursts (w2, w5), G_MAX_OUTST reached (w2, w5), each ordering mode and data ahead of an unfinished
 -- command (w3), errors in the first / a middle / the final burst (w4)
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/axi_pkg.vhd src/interface/sync_fifo.vhd \
---        src/interface/axi_skid.vhd src/interface/axi_master_wr.vhd tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd \
---        tests/unit/interface/tb_axi_master_wr.vhd
---   ghdl -e --std=08 --workdir=<dir> tb_axi_master_wr
---   ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=1 -gG_SEED=1     (w1)
---   ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=2 -gG_SEED=1     (w2)
---   ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=3 -gG_SEED=1     (w3)
---   ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=4 -gG_SEED=1     (w4)
---   ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=5 -gG_SEED=1     (w5)
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/axi_pkg.vhd src/interface/sync_fifo.vhd \
+-- src/interface/axi_skid.vhd src/interface/axi_master_wr.vhd tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd \
+-- tests/unit/interface/tb_axi_master_wr.vhd
+-- ghdl -e --std=08 --workdir=<dir> tb_axi_master_wr
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=1 -gG_SEED=1 (w1)
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=2 -gG_SEED=1 (w2)
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=3 -gG_SEED=1 (w3)
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=4 -gG_SEED=1 (w4)
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_master_wr -gG_CFG=5 -gG_SEED=1 (w5)
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -43,46 +43,46 @@ use work.axi_mem_model_shared.all;
 
 entity tb_axi_master_wr is
     generic (
-        G_CFG  : positive := 2;      -- 1..5 = w1..w5
+        G_CFG : positive := 2; -- 1..5 = w1..w5
         G_SEED : positive := 1
     );
 end entity tb_axi_master_wr;
 
 architecture sim of tb_axi_master_wr is
     type nat5_t is array (1 to 5) of natural;
-    constant C_WIDTH_OF    : nat5_t := (64, 64, 64, 64, 128);
-    constant C_N_OF        : nat5_t := (300, 150, 300, 80, 150);
+    constant C_WIDTH_OF : nat5_t := (64, 64, 64, 64, 128);
+    constant C_N_OF : nat5_t := (300, 150, 300, 80, 150);
     constant C_INFLIGHT_OF : nat5_t := (1, 6, 6, 1, 6);
-    constant C_READY_OF    : nat5_t := (70, 70, 60, 80, 70);
-    constant C_WRLAT_OF    : nat5_t := (3, 24, 5, 5, 24);
-    constant C_OUTST_OF    : nat5_t := (8, 4, 8, 8, 4);
+    constant C_READY_OF : nat5_t := (70, 70, 60, 80, 70);
+    constant C_WRLAT_OF : nat5_t := (3, 24, 5, 5, 24);
+    constant C_OUTST_OF : nat5_t := (8, 4, 8, 8, 4);
 
-    constant C_DATA_W    : positive := C_WIDTH_OF(G_CFG);
-    constant C_BYTES     : positive := C_DATA_W / 8;
-    constant C_N         : positive := C_N_OF(G_CFG);
-    constant C_INFLIGHT  : positive := C_INFLIGHT_OF(G_CFG);
+    constant C_DATA_W : positive := C_WIDTH_OF(G_CFG);
+    constant C_BYTES : positive := C_DATA_W / 8;
+    constant C_N : positive := C_N_OF(G_CFG);
+    constant C_INFLIGHT : positive := C_INFLIGHT_OF(G_CFG);
     constant C_MAX_OUTST : positive := C_OUTST_OF(G_CFG);
-    constant C_ID_W      : positive := 2;
+    constant C_ID_W : positive := 2;
     constant C_MAX_BURST : positive := 16;
-    constant C_PERIOD    : time := 5 ns;
-    constant C_BASE      : natural := 16#10000000#;
-    constant C_SLOT      : natural := 8192;                     -- 32 slots of 8 KB = the 256 KB region 0
+    constant C_PERIOD : time := 5 ns;
+    constant C_BASE : natural := 16#10000000#;
+    constant C_SLOT : natural := 8192; -- 32 slots of 8 KB = the 256 KB region 0
     constant C_PAGE_BEATS : positive := 4096 / C_BYTES;
-    constant C_ERR_LO    : natural := C_BASE + 31 * C_SLOT + 16#100#;   -- one beat, off the 4 KB boundaries
-    constant C_ERR_HI    : natural := C_ERR_LO + C_BYTES;
+    constant C_ERR_LO : natural := C_BASE + 31 * C_SLOT + 16#100#; -- one beat, off the 4 KB boundaries
+    constant C_ERR_HI : natural := C_ERR_LO + C_BYTES;
 
     -- ordering of command and data: together (synchronised), command first, data first, free running
-    constant M_TOGETHER  : natural := 0;
+    constant M_TOGETHER : natural := 0;
     constant M_CMD_FIRST : natural := 1;
     constant M_DATA_FIRST : natural := 2;
-    constant M_FREE      : natural := 3;
+    constant M_FREE : natural := 3;
 
     type cmd_t is record
         addr : unsigned(31 downto 0);
-        len  : natural;               -- beats - 1
+        len : natural; -- beats - 1
         mode : natural;
-        err  : boolean;               -- expected o_error
-        kind : natural;               -- w4: 0 clean, 1 error in the first burst, 2 in a middle burst, 3 in the final burst
+        err : boolean; -- expected o_error
+        kind : natural; -- w4: 0 clean, 1 error in the first burst, 2 in a middle burst, 3 in the final burst
     end record;
 
     function mix(x : unsigned(31 downto 0)) return unsigned is
@@ -215,58 +215,58 @@ architecture sim of tb_axi_master_wr is
         return n;
     end function ref_burst;
 
-    signal s_clk      : std_logic := '0';
-    signal s_rst      : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_finished : boolean := false;
-    signal s_err_en   : boolean := G_CFG = 4;
+    signal s_err_en : boolean := G_CFG = 4;
 
     -- requester side
     signal s_cmd_valid : std_logic := '0';
     signal s_cmd_ready : std_logic;
-    signal s_cmd_addr  : unsigned(31 downto 0) := (others => '0');
-    signal s_cmd_len   : unsigned(7 downto 0) := (others => '0');
-    signal s_wd_valid  : std_logic := '0';
-    signal s_wd_ready  : std_logic;
-    signal s_wd_data   : std_logic_vector(C_DATA_W-1 downto 0) := (others => '0');
-    signal s_wd_strb   : std_logic_vector(C_BYTES-1 downto 0) := (others => '0');
-    signal s_wd_last   : std_logic := '0';
-    signal s_done      : std_logic;
-    signal s_error     : std_logic;
+    signal s_cmd_addr : unsigned(31 downto 0) := (others => '0');
+    signal s_cmd_len : unsigned(7 downto 0) := (others => '0');
+    signal s_wd_valid : std_logic := '0';
+    signal s_wd_ready : std_logic;
+    signal s_wd_data : std_logic_vector(C_DATA_W-1 downto 0) := (others => '0');
+    signal s_wd_strb : std_logic_vector(C_BYTES-1 downto 0) := (others => '0');
+    signal s_wd_last : std_logic := '0';
+    signal s_done : std_logic;
+    signal s_error : std_logic;
 
     -- AXI
-    signal s_awid    : std_logic_vector(C_ID_W-1 downto 0);
-    signal s_awaddr  : std_logic_vector(31 downto 0);
-    signal s_awlen   : std_logic_vector(7 downto 0);
-    signal s_awsize  : std_logic_vector(2 downto 0);
+    signal s_awid : std_logic_vector(C_ID_W-1 downto 0);
+    signal s_awaddr : std_logic_vector(31 downto 0);
+    signal s_awlen : std_logic_vector(7 downto 0);
+    signal s_awsize : std_logic_vector(2 downto 0);
     signal s_awburst : std_logic_vector(1 downto 0);
-    signal s_awlock  : std_logic;
+    signal s_awlock : std_logic;
     signal s_awcache : std_logic_vector(3 downto 0);
-    signal s_awprot  : std_logic_vector(2 downto 0);
-    signal s_awqos   : std_logic_vector(3 downto 0);
+    signal s_awprot : std_logic_vector(2 downto 0);
+    signal s_awqos : std_logic_vector(3 downto 0);
     signal s_awvalid : std_logic;
     signal s_awready : std_logic;
-    signal s_wdata   : std_logic_vector(C_DATA_W-1 downto 0);
-    signal s_wstrb   : std_logic_vector(C_BYTES-1 downto 0);
-    signal s_wlast   : std_logic;
-    signal s_wvalid  : std_logic;
-    signal s_wready  : std_logic;
-    signal s_bid     : std_logic_vector(C_ID_W-1 downto 0);
-    signal s_bresp   : std_logic_vector(1 downto 0);
-    signal s_bvalid  : std_logic;
-    signal s_bready  : std_logic;
+    signal s_wdata : std_logic_vector(C_DATA_W-1 downto 0);
+    signal s_wstrb : std_logic_vector(C_BYTES-1 downto 0);
+    signal s_wlast : std_logic;
+    signal s_wvalid : std_logic;
+    signal s_wready : std_logic;
+    signal s_bid : std_logic_vector(C_ID_W-1 downto 0);
+    signal s_bresp : std_logic_vector(1 downto 0);
+    signal s_bvalid : std_logic;
+    signal s_bready : std_logic;
 
     -- progress shared between the processes
-    signal s_cmd_cnt   : natural := 0;      -- commands accepted
-    signal s_first_cnt : natural := 0;      -- commands whose first data beat was accepted
-    signal s_done_cnt  : natural := 0;      -- commands checked after o_done
-    signal s_cwait     : integer := -1;     -- together mode: command k is ready to go
-    signal s_dwait     : integer := -1;     -- together mode: data of command k is ready to go
-    signal s_ahead     : natural := 0;      -- first beats of command k accepted while command k-1 was not done
+    signal s_cmd_cnt : natural := 0; -- commands accepted
+    signal s_first_cnt : natural := 0; -- commands whose first data beat was accepted
+    signal s_done_cnt : natural := 0; -- commands checked after o_done
+    signal s_cwait : integer := -1; -- together mode: command k is ready to go
+    signal s_dwait : integer := -1; -- together mode: data of command k is ready to go
+    signal s_ahead : natural := 0; -- first beats of command k accepted while command k-1 was not done
     signal s_mode_cnt0, s_mode_cnt1, s_mode_cnt2 : natural := 0;
     -- bus monitor results
-    signal s_aw_cmds   : natural := 0;      -- commands whose bursts were all seen and checked
-    signal s_aw_total  : natural := 0;
-    signal s_w_total   : natural := 0;
+    signal s_aw_cmds : natural := 0; -- commands whose bursts were all seen and checked
+    signal s_aw_total : natural := 0;
+    signal s_w_total : natural := 0;
     signal s_cov_4k, s_cov_max, s_cov_both, s_cov_b2b : natural := 0;
     signal s_outst_max : natural := 0;
 begin
@@ -274,112 +274,112 @@ begin
 
     u_dut : entity work.axi_master_wr
         generic map (
-            G_ID_W       => C_ID_W,
-            G_DATA_W     => C_DATA_W,
-            G_ADDR_W     => 32,
-            G_MAX_BURST  => C_MAX_BURST,
-            G_MAX_OUTST  => C_MAX_OUTST,
+            G_ID_W => C_ID_W,
+            G_DATA_W => C_DATA_W,
+            G_ADDR_W => 32,
+            G_MAX_BURST => C_MAX_BURST,
+            G_MAX_OUTST => C_MAX_OUTST,
             G_FIFO_BEATS => 32,
-            G_AXCACHE    => "0011"
+            G_AXCACHE => "0011"
         )
         port map (
-            i_clk         => s_clk,
-            i_rst         => s_rst,
-            i_cmd_valid   => s_cmd_valid,
-            o_cmd_ready   => s_cmd_ready,
-            i_cmd_addr    => s_cmd_addr,
-            i_cmd_len     => s_cmd_len,
+            i_clk => s_clk,
+            i_rst => s_rst,
+            i_cmd_valid => s_cmd_valid,
+            o_cmd_ready => s_cmd_ready,
+            i_cmd_addr => s_cmd_addr,
+            i_cmd_len => s_cmd_len,
             i_wdata_valid => s_wd_valid,
             o_wdata_ready => s_wd_ready,
-            i_wdata       => s_wd_data,
-            i_wstrb       => s_wd_strb,
-            i_wlast       => s_wd_last,
-            o_done        => s_done,
-            o_error       => s_error,
-            m_axi_awid    => s_awid,
-            m_axi_awaddr  => s_awaddr,
-            m_axi_awlen   => s_awlen,
-            m_axi_awsize  => s_awsize,
+            i_wdata => s_wd_data,
+            i_wstrb => s_wd_strb,
+            i_wlast => s_wd_last,
+            o_done => s_done,
+            o_error => s_error,
+            m_axi_awid => s_awid,
+            m_axi_awaddr => s_awaddr,
+            m_axi_awlen => s_awlen,
+            m_axi_awsize => s_awsize,
             m_axi_awburst => s_awburst,
-            m_axi_awlock  => s_awlock,
+            m_axi_awlock => s_awlock,
             m_axi_awcache => s_awcache,
-            m_axi_awprot  => s_awprot,
-            m_axi_awqos   => s_awqos,
+            m_axi_awprot => s_awprot,
+            m_axi_awqos => s_awqos,
             m_axi_awvalid => s_awvalid,
             m_axi_awready => s_awready,
-            m_axi_wdata   => s_wdata,
-            m_axi_wstrb   => s_wstrb,
-            m_axi_wlast   => s_wlast,
-            m_axi_wvalid  => s_wvalid,
-            m_axi_wready  => s_wready,
-            m_axi_bid     => s_bid,
-            m_axi_bresp   => s_bresp,
-            m_axi_bvalid  => s_bvalid,
-            m_axi_bready  => s_bready
+            m_axi_wdata => s_wdata,
+            m_axi_wstrb => s_wstrb,
+            m_axi_wlast => s_wlast,
+            m_axi_wvalid => s_wvalid,
+            m_axi_wready => s_wready,
+            m_axi_bid => s_bid,
+            m_axi_bresp => s_bresp,
+            m_axi_bvalid => s_bvalid,
+            m_axi_bready => s_bready
         );
 
     u_mem : entity work.axi_mem_model
         generic map (
-            G_DATA_W            => C_DATA_W,
-            G_ID_W              => C_ID_W,
-            G_ADDR_W            => 32,
-            G_MAX_BURST         => C_MAX_BURST,
-            G_READY_PCT         => C_READY_OF(G_CFG),
-            G_RD_LAT_MAX        => 0,
-            G_WR_LAT_MAX        => C_WRLAT_OF(G_CFG),
-            G_REORDER           => true,
-            G_ACCEPT            => 8,
-            G_ERR_ADDR_LO       => C_ERR_LO,
-            G_ERR_ADDR_HI       => C_ERR_HI,
+            G_DATA_W => C_DATA_W,
+            G_ID_W => C_ID_W,
+            G_ADDR_W => 32,
+            G_MAX_BURST => C_MAX_BURST,
+            G_READY_PCT => C_READY_OF(G_CFG),
+            G_RD_LAT_MAX => 0,
+            G_WR_LAT_MAX => C_WRLAT_OF(G_CFG),
+            G_REORDER => true,
+            G_ACCEPT => 8,
+            G_ERR_ADDR_LO => C_ERR_LO,
+            G_ERR_ADDR_HI => C_ERR_HI,
             G_FAIL_ON_VIOLATION => true,
-            G_SEED              => G_SEED
+            G_SEED => G_SEED
         )
         port map (
-            i_clk         => s_clk,
-            i_rst         => s_rst,
-            i_err_en      => s_err_en,
-            s_axi_arid    => (others => '0'),
-            s_axi_araddr  => (others => '0'),
-            s_axi_arlen   => (others => '0'),
-            s_axi_arsize  => (others => '0'),
+            i_clk => s_clk,
+            i_rst => s_rst,
+            i_err_en => s_err_en,
+            s_axi_arid => (others => '0'),
+            s_axi_araddr => (others => '0'),
+            s_axi_arlen => (others => '0'),
+            s_axi_arsize => (others => '0'),
             s_axi_arburst => (others => '0'),
             s_axi_arvalid => '0',
             s_axi_arready => open,
-            s_axi_rid     => open,
-            s_axi_rdata   => open,
-            s_axi_rresp   => open,
-            s_axi_rlast   => open,
-            s_axi_rvalid  => open,
-            s_axi_rready  => '0',
-            s_axi_awid    => s_awid,
-            s_axi_awaddr  => s_awaddr,
-            s_axi_awlen   => s_awlen,
-            s_axi_awsize  => s_awsize,
+            s_axi_rid => open,
+            s_axi_rdata => open,
+            s_axi_rresp => open,
+            s_axi_rlast => open,
+            s_axi_rvalid => open,
+            s_axi_rready => '0',
+            s_axi_awid => s_awid,
+            s_axi_awaddr => s_awaddr,
+            s_axi_awlen => s_awlen,
+            s_axi_awsize => s_awsize,
             s_axi_awburst => s_awburst,
-            s_axi_awlock  => s_awlock,
+            s_axi_awlock => s_awlock,
             s_axi_awcache => s_awcache,
-            s_axi_awprot  => s_awprot,
-            s_axi_awqos   => s_awqos,
+            s_axi_awprot => s_awprot,
+            s_axi_awqos => s_awqos,
             s_axi_awvalid => s_awvalid,
             s_axi_awready => s_awready,
-            s_axi_wdata   => s_wdata,
-            s_axi_wstrb   => s_wstrb,
-            s_axi_wlast   => s_wlast,
-            s_axi_wvalid  => s_wvalid,
-            s_axi_wready  => s_wready,
-            s_axi_bid     => s_bid,
-            s_axi_bresp   => s_bresp,
-            s_axi_bvalid  => s_bvalid,
-            s_axi_bready  => s_bready
+            s_axi_wdata => s_wdata,
+            s_axi_wstrb => s_wstrb,
+            s_axi_wlast => s_wlast,
+            s_axi_wvalid => s_wvalid,
+            s_axi_wready => s_wready,
+            s_axi_bid => s_bid,
+            s_axi_bresp => s_bresp,
+            s_axi_bvalid => s_bvalid,
+            s_axi_bready => s_bready
         );
 
     -- command driver: in-flight limit, ordering mode, random delay, hold until accepted
     p_cmd : process
         variable v_seed1 : positive := G_SEED;
         variable v_seed2 : positive := 101;
-        variable v_r     : real;
-        variable v_d     : natural;
-        variable c       : cmd_t;
+        variable v_r : real;
+        variable v_d : natural;
+        variable c : cmd_t;
     begin
         wait until s_rst = '0';
         for k in 0 to C_N - 1 loop
@@ -423,9 +423,9 @@ begin
     p_data : process
         variable v_seed1 : positive := G_SEED;
         variable v_seed2 : positive := 202;
-        variable v_r     : real;
-        variable v_d     : natural;
-        variable c       : cmd_t;
+        variable v_r : real;
+        variable v_d : natural;
+        variable c : cmd_t;
     begin
         wait until s_rst = '0';
         for k in 0 to C_N - 1 loop
@@ -501,7 +501,7 @@ begin
         variable v_w : natural := 0;
         variable v_aw : natural := 0;
         variable v_4k, v_max, v_both, v_b2b : natural := 0;
-        variable v_req_beats, v_aw_beats : natural := 0;   -- requester beats accepted, beats claimed by AW bursts
+        variable v_req_beats, v_aw_beats : natural := 0; -- requester beats accepted, beats claimed by AW bursts
     begin
         if rising_edge(s_clk) then
             if s_rst = '1' then
@@ -593,17 +593,17 @@ begin
 
     -- checker: o_done order and o_error (A10), then the command's bytes against the reference image
     p_check : process
-        variable v_ref    : mem_pt;
+        variable v_ref : mem_pt;
         variable v_errors : natural := 0;
-        variable c        : cmd_t;
-        variable v_a      : unsigned(31 downto 0);
-        variable v_d      : std_logic_vector(C_DATA_W-1 downto 0);
-        variable v_s      : std_logic_vector(C_BYTES-1 downto 0);
-        variable v_got    : std_logic_vector(C_DATA_W-1 downto 0);
-        variable v_beats  : natural := 0;
-        variable v_errs   : natural := 0;
-        variable v_kinds  : nat5_t := (others => 0);
-        variable v_extra  : natural := 0;
+        variable c : cmd_t;
+        variable v_a : unsigned(31 downto 0);
+        variable v_d : std_logic_vector(C_DATA_W-1 downto 0);
+        variable v_s : std_logic_vector(C_BYTES-1 downto 0);
+        variable v_got : std_logic_vector(C_DATA_W-1 downto 0);
+        variable v_beats : natural := 0;
+        variable v_errs : natural := 0;
+        variable v_kinds : nat5_t := (others => 0);
+        variable v_extra : natural := 0;
         variable v_cycles : natural := 0;
 
         procedure check(cond : boolean; msg : string) is

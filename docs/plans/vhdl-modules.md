@@ -57,24 +57,24 @@ Companion to `architecture-spec.md` (behavior, layout, registers), `architecture
 Constants, types and helper functions shared by all modules. The current version is `vhdl/src/camus_pkg.vhd`.
 
 ```vhdl
-constant LANES      : natural := 16;
-constant ACT_W      : natural := 8;
-constant ACC_W      : natural := 32;
-constant MULT_W     : natural := 16;     -- D6
-subtype  act_t is signed(ACT_W-1 downto 0);
-subtype  acc_t is signed(ACC_W-1 downto 0);
+constant LANES : natural := 16;
+constant ACT_W : natural := 8;
+constant ACC_W : natural := 32;
+constant MULT_W : natural := 16; -- D6
+subtype act_t is signed(ACT_W-1 downto 0);
+subtype acc_t is signed(ACC_W-1 downto 0);
 
-type layer_cfg_t is record               -- written by the ARM through axi_lite_regs
-  c, k, h, w       : natural;            -- input channels, output channels, input size
-  fy, fx           : natural range 1 to 7;
-  stride, pad      : natural range 0 to 7;
-  in_lanes, out_lanes : natural range 1 to LANES;   -- L of the layout (1 or 16)
+type layer_cfg_t is record -- written by the ARM through axi_lite_regs
+  c, k, h, w : natural; -- input channels, output channels, input size
+  fy, fx : natural range 1 to 7;
+  stride, pad : natural range 0 to 7;
+  in_lanes, out_lanes : natural range 1 to LANES; -- L of the layout (1 or 16)
   in_base, w_base, b_base, out_base : unsigned(AXI_ADDR_W-1 downto 0);
   -- 4.6 only: m0, shift, relu_en, skip_en, skip_base, skip_m0, skip_shift
 end record;
 
-function out_dim(i, f, s, p : natural) return natural;       -- (i + 2p - f) / s + 1
-function elem_addr(c, y, x, h, w, l : natural) return natural;   -- the layout formula, l = lanes (VHDL is case-insensitive, so not "lanes")
+function out_dim(i, f, s, p : natural) return natural; -- (i + 2p - f) / s + 1
+function elem_addr(c, y, x, h, w, l : natural) return natural; -- the layout formula, l = lanes (VHDL is case-insensitive, so not "lanes")
 ```
 
 Ranges (kernel and stride limits) are open; 3x3 and 1x1 with stride 1 and 2 are the minimum.
@@ -89,21 +89,25 @@ AXI4-Lite slave. Holds the layer registers of the spec (section 4), decodes writ
 
 ```vhdl
 entity axi_lite_regs is
+  generic (
+    G_ADDR_W : natural := 8; -- byte address bits of the register space, at least 7
+    G_VERSION : natural range 0 to 255 := 0 -- value of the read only VERSION register at 0x44
+  );
   port (
     i_clk, i_rst : in std_logic;
     -- AXI4-Lite slave: s_axi_awaddr/awvalid/awready, wdata/wstrb/wvalid/wready,
-    --   bresp/bvalid/bready, araddr/arvalid/arready, rdata/rresp/rvalid/rready
+    -- bresp/bvalid/bready, araddr/arvalid/arready, rdata/rresp/rvalid/rready
     -- to the accelerator
-    o_cfg       : out layer_cfg_t;
-    o_start     : out std_logic;                 -- one-cycle pulse when CTRL.start is written
-    o_soft_rst  : out std_logic;
-    i_busy, i_done, i_error : in std_logic;      -- shown in STATUS; done sticky until next start
-    i_cycles    : in unsigned(31 downto 0)       -- shown in CYCLES
+    o_cfg : out layer_cfg_t;
+    o_start : out std_logic; -- one-cycle pulse when CTRL.start is written
+    o_soft_rst : out std_logic;
+    i_busy, i_done, i_error : in std_logic; -- shown in STATUS; done sticky until next start
+    i_cycles : in unsigned(31 downto 0) -- shown in CYCLES
   );
 end entity;
 ```
 
-Writing `start` while `busy` sets `error` and is not forwarded. `done` is cleared on `start`. Layer registers are locked while `i_busy` is 1. Register map in `axi-interfaces.md` section 6. Implemented as `vhdl/src/interface/axi_lite_regs.vhd` (generic `G_ADDR_W`, default 8) with the testbench `vhdl/tests/unit/interface/tb_axi_lite_regs.vhd`. No `o_irq` in this version, polling only.
+Writing `start` while `busy` sets `error` and is not forwarded. `done` is cleared on `start`. Layer registers are locked while `i_busy` is 1. Register map in `axi-interfaces.md` section 6. `VERSION` (0x44, read only, writes answered OKAY and ignored) is 0 for the DDR engine and 2 for the ROM engine, so one driver can tell the bitstreams apart. Implemented as `vhdl/src/interface/axi_lite_regs.vhd` (generics `G_ADDR_W`, default 8, and `G_VERSION`, default 0) with the testbench `vhdl/tests/unit/interface/tb_axi_lite_regs.vhd`. No `o_irq` in this version, polling only.
 
 ### `conv_accel_top` (task 2.3)
 
@@ -112,23 +116,26 @@ Top level of the IP: clock, reset, the AXI-Lite slave and the AXI master port. I
 ```vhdl
 entity conv_accel_top is
   generic (
-    G_LITE_ADDR_W : natural := 8;      -- byte address bits of the register space, at least 7
-    G_ID_W        : positive := 2;     -- AXI ID bits of the master port
-    G_FIFO_DEPTH  : natural := 8       -- result fifo of the engine
+    G_LITE_ADDR_W : natural := 8; -- byte address bits of the register space, at least 7
+    G_ID_W : positive := 2; -- AXI ID bits of the master port
+    G_FIFO_DEPTH : natural := 8; -- result fifo of the engine
+    G_ENGINE : natural range 1 to 2 := 1; -- 1 = conv_engine_v1 (weights in DDR), 2 = conv_engine_v2 (weights in ROM)
+    G_W_INIT, G_B_INIT : string := ""; -- v2: paths of w_rom.mem and b_rom.mem
+    G_W_BYTES, G_B_WORDS : positive := 1 -- v2: W_ROM_BYTES and B_ROM_WORDS of quant_pkg
   );
   port (
-    aclk, aresetn : in std_logic;      -- AXI names, the active-low reset is inverted once inside
-    -- s_axi_*  : AXI4-Lite slave, G_LITE_ADDR_W address bits, 32 bit data (ARM control)
-    -- m_axi_*  : AXI4 master, AXI_ADDR_W / AXI_DATA_W wide (DDR access, one bundle with read and write channels)
+    aclk, aresetn : in std_logic; -- AXI names, the active-low reset is inverted once inside
+    -- s_axi_* : AXI4-Lite slave, G_LITE_ADDR_W address bits, 32 bit data (ARM control)
+    -- m_axi_* : AXI4 master, AXI_ADDR_W / AXI_DATA_W wide (DDR access, one bundle with read and write channels)
   );
 end entity;
 ```
 
-Instances: `axi_lite_regs` (`o_cfg`, `o_start`, status and cycles in and out), `conv_engine_v1`, and `axi_ddr_master` with one read stream. There is no `o_irq`, the ARM polls STATUS. The ports have no `i_`/`o_` prefix and the clock and reset are `aclk` and `aresetn`, following the AXI naming rule above.
+Instances: `axi_lite_regs` (`o_cfg`, `o_start`, status and cycles in and out; its `G_VERSION` is 0 for `G_ENGINE = 1` and 2 for `G_ENGINE = 2`), `conv_engine_v1` or `conv_engine_v2` picked by an if-generate on `G_ENGINE`, and `axi_ddr_master` with one read stream. The ROM generics are ignored for v1. The two block design wrappers (`conv_accel_bd_zed`, `conv_accel_bd`) pass `G_ENGINE => 2` with the sizes of `quant_pkg` and the bare file names `w_rom.mem` and `b_rom.mem` (whether Vivado finds them is task 7 of [weights-in-bram.md](weights-in-bram.md)). There is no `o_irq`, the ARM polls STATUS. The ports have no `i_`/`o_` prefix and the clock and reset are `aclk` and `aresetn`, following the AXI naming rule above.
 
 **Soft reset is not wired.** `axi_lite_regs` produces an `o_soft_rst` pulse, but the top leaves it open: the masters have no drain logic yet ([axi-ddr-master.md TD-3](axi-ddr-master.md#td-3-soft-reset-while-a-burst-is-in-flight)), so resetting the engine with bursts in flight could hand stale data to its next command. A soft reset write therefore only clears done and error in the registers. A hung layer is recovered by resetting the whole PL until TD-3 is paid.
 
-The testbench plays the ARM through the AXI-Lite port only, with the `axi_mem_model` behind the master port. It runs the tiny layers (and the golden layers with `-gG_LAYER=<name>`), twice on one instance, with optional SLVERR injection (`-gG_ERR`). It checks the reset values, start clearing done and error, the lock of the layer registers while busy, sticky done and error, CYCLES, every result word, and the number of reads and writes on the bus. It is part of `tests/run_axi_regression.sh`.
+The testbench plays the ARM through the AXI-Lite port only, with the `axi_mem_model` behind the master port. It runs the tiny layers (and the golden layers with `-gG_LAYER=<name>`), twice on one instance, with optional SLVERR injection (`-gG_ERR`), for either engine (`-gG_ENGINE=2`, with `-gG_ROM_ERR=1..3` for ROM offset errors). It checks the reset values, the VERSION register, start clearing done and error, the lock of the layer registers while busy, sticky done and error, CYCLES, every result word, and the number of reads and writes on the bus. It is part of `tests/run_axi_regression.sh`.
 
 ### `loop_nest` (task 1.3, v1)
 
@@ -138,15 +145,15 @@ Runtime-bounded nested counters that step through the iteration space of a layer
 entity loop_nest is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_oh, i_ow  : in natural;                    -- output size from layer_setup
-    i_start     : in std_logic;
-    i_step      : in std_logic;                  -- advance to the next iteration
-    o_k, o_oy, o_ox, o_c, o_fy, o_fx : out natural;   -- current indices, innermost loop is fx
-    o_at_max    : out std_logic_vector(5 downto 0);   -- index at its last value: 0 fx, 1 fy, 2 c, 3 ox, 4 oy, 5 k
-    o_first_mac, o_last_mac  : out std_logic;    -- first / last iteration of the current output element
-    o_last_output            : out std_logic;    -- last output element of the layer
-    o_running                : out std_logic
+    i_cfg : in layer_cfg_t;
+    i_oh, i_ow : in natural; -- output size from layer_setup
+    i_start : in std_logic;
+    i_step : in std_logic; -- advance to the next iteration
+    o_k, o_oy, o_ox, o_c, o_fy, o_fx : out natural; -- current indices, innermost loop is fx
+    o_at_max : out std_logic_vector(5 downto 0); -- index at its last value: 0 fx, 1 fy, 2 c, 3 ox, 4 oy, 5 k
+    o_first_mac, o_last_mac : out std_logic; -- first / last iteration of the current output element
+    o_last_output : out std_logic; -- last output element of the layer
+    o_running : out std_logic
   );
 end entity;
 ```
@@ -163,12 +170,12 @@ Per-layer setup at the start of a layer (`layer_setup.vhd`, added 2026-11-20, se
 entity layer_setup is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg   : in layer_cfg_t;
-    i_start : in std_logic;      -- ignored while busy
-    o_busy  : out std_logic;
-    o_done  : out std_logic;     -- one clock, o_cfg and o_const hold until the next start
-    o_cfg   : out layer_cfg_t;   -- i_cfg as latched at start
-    o_const : out addr_const_t   -- oh, ow and the address steps
+    i_cfg : in layer_cfg_t;
+    i_start : in std_logic; -- ignored while busy
+    o_busy : out std_logic;
+    o_done : out std_logic; -- one clock, o_cfg and o_const hold until the next start
+    o_cfg : out layer_cfg_t; -- i_cfg as latched at start
+    o_const : out addr_const_t -- oh, ow and the address steps
   );
 end entity;
 ```
@@ -183,16 +190,16 @@ Address generation with running pointers (rewritten 2026-11-20, [addr-gen-rewrit
 entity addr_gen is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg        : in layer_cfg_t;                         -- latched config from layer_setup
-    i_const      : in addr_const_t;                        -- steps from layer_setup
-    i_start      : in std_logic;                           -- the i_start of loop_nest, only while it is idle
-    i_step       : in std_logic;                           -- the i_step of loop_nest, only while it runs
-    i_at_max     : in std_logic_vector(5 downto 0);        -- o_at_max of loop_nest
-    o_x_addr     : out unsigned(AXI_ADDR_W-1 downto 0);   -- byte address of x[c][iy][ix]
-    o_x_valid    : out std_logic;                          -- 0 if (iy, ix) is outside the input: use 0, no read
-    o_w_addr     : out unsigned(AXI_ADDR_W-1 downto 0);   -- byte address of w[k][c][fy][fx]
-    o_b_addr     : out unsigned(AXI_ADDR_W-1 downto 0);   -- byte address of bias[k]
-    o_out_addr   : out unsigned(AXI_ADDR_W-1 downto 0)    -- byte address of acc[k][oy][ox] (int32, layout with out_lanes)
+    i_cfg : in layer_cfg_t; -- latched config from layer_setup
+    i_const : in addr_const_t; -- steps from layer_setup
+    i_start : in std_logic; -- the i_start of loop_nest, only while it is idle
+    i_step : in std_logic; -- the i_step of loop_nest, only while it runs
+    i_at_max : in std_logic_vector(5 downto 0); -- o_at_max of loop_nest
+    o_x_addr : out unsigned(AXI_ADDR_W-1 downto 0); -- byte address of x[c][iy][ix]
+    o_x_valid : out std_logic; -- 0 if (iy, ix) is outside the input: use 0, no read
+    o_w_addr : out unsigned(AXI_ADDR_W-1 downto 0); -- byte address of w[k][c][fy][fx]
+    o_b_addr : out unsigned(AXI_ADDR_W-1 downto 0); -- byte address of bias[k]
+    o_out_addr : out unsigned(AXI_ADDR_W-1 downto 0) -- byte address of acc[k][oy][ox] (int32, layout with out_lanes)
   );
 end entity;
 ```
@@ -209,13 +216,13 @@ Read and write channels of the AXI master, with a simple command interface so th
 entity axi_master_rd is
   port (
     i_clk, i_rst : in std_logic;
-    i_cmd_valid : in std_logic;  o_cmd_ready : out std_logic;
-    i_cmd_addr  : in unsigned(AXI_ADDR_W-1 downto 0);        -- byte address, beat aligned
-    i_cmd_len   : in unsigned(7 downto 0);                    -- beats minus 1 (0 in v1)
+    i_cmd_valid : in std_logic; o_cmd_ready : out std_logic;
+    i_cmd_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte address, beat aligned
+    i_cmd_len : in unsigned(7 downto 0); -- beats minus 1 (0 in v1)
     o_rsp_valid : out std_logic; i_rsp_ready : in std_logic;
-    o_rsp_data  : out std_logic_vector(AXI_DATA_W-1 downto 0);
-    o_rsp_last  : out std_logic;
-    o_rsp_error : out std_logic                               -- AXI RRESP /= OKAY
+    o_rsp_data : out std_logic_vector(AXI_DATA_W-1 downto 0);
+    o_rsp_last : out std_logic;
+    o_rsp_error : out std_logic -- AXI RRESP /= OKAY
     -- m_axi_ar* and m_axi_r* signals
   );
 end entity;
@@ -223,15 +230,15 @@ end entity;
 entity axi_master_wr is
   port (
     i_clk, i_rst : in std_logic;
-    i_cmd_valid : in std_logic;  o_cmd_ready : out std_logic;
-    i_cmd_addr  : in unsigned(AXI_ADDR_W-1 downto 0);
-    i_cmd_len   : in unsigned(7 downto 0);
+    i_cmd_valid : in std_logic; o_cmd_ready : out std_logic;
+    i_cmd_addr : in unsigned(AXI_ADDR_W-1 downto 0);
+    i_cmd_len : in unsigned(7 downto 0);
     i_wdata_valid : in std_logic; o_wdata_ready : out std_logic;
-    i_wdata     : in std_logic_vector(AXI_DATA_W-1 downto 0);
-    i_wstrb     : in std_logic_vector(AXI_DATA_W/8-1 downto 0);   -- byte enables: v1 writes 4 bytes inside a wide beat
-    i_wlast     : in std_logic;
-    o_done      : out std_logic;                                   -- write response received
-    o_error     : out std_logic                                    -- AXI BRESP /= OKAY
+    i_wdata : in std_logic_vector(AXI_DATA_W-1 downto 0);
+    i_wstrb : in std_logic_vector(AXI_DATA_W/8-1 downto 0); -- byte enables: v1 writes 4 bytes inside a wide beat
+    i_wlast : in std_logic;
+    o_done : out std_logic; -- write response received
+    o_error : out std_logic -- AXI BRESP /= OKAY
     -- m_axi_aw*, m_axi_w* and m_axi_b* signals
   );
 end entity;
@@ -249,16 +256,16 @@ Signed int8 x int8 multiply-accumulate into an int32 accumulator, written so the
 
 ```vhdl
 entity mac_int8 is
-  generic ( PIPE : natural := 1 );                  -- extra pipeline registers (4.4), optional for v1
+  generic ( PIPE : natural := 1 ); -- extra pipeline registers (4.4), optional for v1
   port (
     i_clk, i_rst : in std_logic;
-    i_en        : in std_logic;                      -- consume a, b this cycle
-    i_first     : in std_logic;                      -- start a new sum: acc <= bias + a*b
-    i_last      : in std_logic;                      -- this term completes the sum
-    i_bias      : in acc_t;
-    i_a, i_b    : in act_t;                          -- x and w, signed
-    o_acc       : out acc_t;                         -- running sum
-    o_acc_valid : out std_logic                      -- one cycle, o_acc holds a completed sum
+    i_en : in std_logic; -- consume a, b this cycle
+    i_first : in std_logic; -- start a new sum: acc <= bias + a*b
+    i_last : in std_logic; -- this term completes the sum
+    i_bias : in acc_t;
+    i_a, i_b : in act_t; -- x and w, signed
+    o_acc : out acc_t; -- running sum
+    o_acc_valid : out std_logic -- one cycle, o_acc holds a completed sum
   );
 end entity;
 ```
@@ -277,13 +284,13 @@ Adapter between `conv_core_v1` (BRAM-like ports, `i_ce` stall) and the command i
 
 ```vhdl
 entity conv_engine_v1 is
-  generic ( G_FIFO_DEPTH : natural := 8 );              -- result fifo, at least 4
+  generic ( G_FIFO_DEPTH : natural := 8 ); -- result fifo, at least 4
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_start     : in std_logic;
-    o_busy, o_done, o_error : out std_logic;           -- done and error are one clock pulses, error together with done
-    o_cycles    : out unsigned(31 downto 0);           -- start to done, write drain included
+    i_cfg : in layer_cfg_t;
+    i_start : in std_logic;
+    o_busy, o_done, o_error : out std_logic; -- done and error are one clock pulses, error together with done
+    o_cycles : out unsigned(31 downto 0); -- start to done, write drain included
     -- axi_master_rd: o_rd_cmd_valid/addr/len, i_rd_cmd_ready, i_rd_rsp_valid/data/last/error, o_rd_rsp_ready
     -- axi_master_wr: o_wr_cmd_valid/addr/len, i_wr_cmd_ready, o_wr_data_valid/data/strb/last, i_wr_data_ready, i_wr_done, i_wr_error
   );
@@ -325,18 +332,18 @@ Plain on-chip ROMs for all conv weights (int8, byte addressed) and biases (int32
 ```vhdl
 entity weight_rom is
   generic (
-    G_W_INIT  : string;     -- path of w_rom.mem
-    G_B_INIT  : string;     -- path of b_rom.mem
-    G_W_BYTES : positive;   -- W_ROM_BYTES from quant_pkg
-    G_B_WORDS : positive    -- B_ROM_WORDS from quant_pkg
+    G_W_INIT : string; -- path of w_rom.mem
+    G_B_INIT : string; -- path of b_rom.mem
+    G_W_BYTES : positive; -- W_ROM_BYTES from quant_pkg
+    G_B_WORDS : positive -- B_ROM_WORDS from quant_pkg
   );
   port (
-    i_clk    : in  std_logic;
-    i_en     : in  std_logic;                        -- 1 samples both addresses, 0 holds both outputs
-    i_w_addr : in  unsigned(AXI_ADDR_W-1 downto 0);  -- byte offset
-    i_b_addr : in  unsigned(AXI_ADDR_W-1 downto 0);  -- byte offset, bits 1:0 ignored
-    o_w_data : out act_t;                            -- clock after i_en, 0 if i_w_addr >= G_W_BYTES
-    o_b_data : out acc_t                             -- clock after i_en, 0 if i_b_addr/4 >= G_B_WORDS
+    i_clk : in std_logic;
+    i_en : in std_logic; -- 1 samples both addresses, 0 holds both outputs
+    i_w_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset
+    i_b_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset, bits 1:0 ignored
+    o_w_data : out act_t; -- clock after i_en, 0 if i_w_addr >= G_W_BYTES
+    o_b_data : out acc_t -- clock after i_en, 0 if i_b_addr/4 >= G_B_WORDS
   );
 end entity;
 ```
@@ -352,14 +359,14 @@ entity weight_store is
   port (
     i_clk : in std_logic;
     -- load side (from weight_loader)
-    i_wr_en    : in std_logic;
-    i_wr_addr  : in unsigned(...);                   -- word address, width from the capacity (76,432 B + bias)
-    i_wr_data  : in std_logic_vector(AXI_DATA_W-1 downto 0);
+    i_wr_en : in std_logic;
+    i_wr_addr : in unsigned(...); -- word address, width from the capacity (76,432 B + bias)
+    i_wr_data : in std_logic_vector(AXI_DATA_W-1 downto 0);
     -- compute side
-    i_rd_kblk  : in unsigned(...);                   -- output-channel block (K/16)
-    i_rd_c     : in unsigned(...);                   -- input channel
-    o_rd_w     : out std_logic_vector(LANES*9*ACT_W-1 downto 0);   -- w[k..k+15][c][fy][fx]
-    o_rd_bias  : out std_logic_vector(LANES*ACC_W-1 downto 0)      -- bias[k..k+15]
+    i_rd_kblk : in unsigned(...); -- output-channel block (K/16)
+    i_rd_c : in unsigned(...); -- input channel
+    o_rd_w : out std_logic_vector(LANES*9*ACT_W-1 downto 0); -- w[k..k+15][c][fy][fx]
+    o_rd_bias : out std_logic_vector(LANES*ACC_W-1 downto 0) -- bias[k..k+15]
   );
 end entity;
 ```
@@ -374,9 +381,9 @@ Reads the weight and bias image from DDR with `axi_master_rd` bursts and writes 
 entity weight_loader is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_load      : in std_logic;
-    o_loaded    : out std_logic;
+    i_cfg : in layer_cfg_t;
+    i_load : in std_logic;
+    o_loaded : out std_logic;
     -- read command and response ports of axi_master_rd
     -- write port of weight_store
   );
@@ -391,11 +398,11 @@ Holds `FY` rows of the input, all channel blocks, in BRAM. Written from the AXI 
 entity line_buffer is
   port (
     i_clk : in std_logic;
-    i_wr_en    : in std_logic;
-    i_wr_row   : in unsigned(...);  i_wr_col : in unsigned(...);  i_wr_cblk : in unsigned(...);
-    i_wr_data  : in std_logic_vector(LANES*ACT_W-1 downto 0);    -- 16 channels of one pixel
-    i_rd_col   : in unsigned(...);  i_rd_cblk : in unsigned(...);
-    o_rd_rows  : out std_logic_vector(3*LANES*ACT_W-1 downto 0)  -- the FY rows (3 here) at that column
+    i_wr_en : in std_logic;
+    i_wr_row : in unsigned(...); i_wr_col : in unsigned(...); i_wr_cblk : in unsigned(...);
+    i_wr_data : in std_logic_vector(LANES*ACT_W-1 downto 0); -- 16 channels of one pixel
+    i_rd_col : in unsigned(...); i_rd_cblk : in unsigned(...);
+    o_rd_rows : out std_logic_vector(3*LANES*ACT_W-1 downto 0) -- the FY rows (3 here) at that column
   );
 end entity;
 ```
@@ -410,11 +417,11 @@ Turns the column stream from `line_buffer` into a 3x3 window of **one input chan
 entity window_gen is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_col_valid : in std_logic;  o_col_ready : out std_logic;
-    i_col_data  : in std_logic_vector(3*LANES*ACT_W-1 downto 0);
-    i_lane_sel  : in unsigned(3 downto 0);            -- which channel of the block this cycle
-    o_win       : out std_logic_vector(9*ACT_W-1 downto 0);
+    i_cfg : in layer_cfg_t;
+    i_col_valid : in std_logic; o_col_ready : out std_logic;
+    i_col_data : in std_logic_vector(3*LANES*ACT_W-1 downto 0);
+    i_lane_sel : in unsigned(3 downto 0); -- which channel of the block this cycle
+    o_win : out std_logic_vector(9*ACT_W-1 downto 0);
     o_win_valid : out std_logic
   );
 end entity;
@@ -429,13 +436,13 @@ entity pe_lane is
   generic ( PIPE : natural := 1 );
   port (
     i_clk, i_rst : in std_logic;
-    i_en        : in std_logic;
-    i_first, i_last : in std_logic;                   -- first / last input channel of this output pixel
-    i_bias      : in acc_t;
-    i_win       : in std_logic_vector(9*ACT_W-1 downto 0);
-    i_wgt       : in std_logic_vector(9*ACT_W-1 downto 0);
-    o_acc       : out acc_t;
-    o_acc_valid : out std_logic                       -- completed sum, one cycle after last (plus pipeline)
+    i_en : in std_logic;
+    i_first, i_last : in std_logic; -- first / last input channel of this output pixel
+    i_bias : in acc_t;
+    i_win : in std_logic_vector(9*ACT_W-1 downto 0);
+    i_wgt : in std_logic_vector(9*ACT_W-1 downto 0);
+    o_acc : out acc_t;
+    o_acc_valid : out std_logic -- completed sum, one cycle after last (plus pipeline)
   );
 end entity;
 ```
@@ -450,10 +457,10 @@ entity pe_array is
   port (
     i_clk, i_rst : in std_logic;
     i_en, i_first, i_last : in std_logic;
-    i_win       : in std_logic_vector(9*ACT_W-1 downto 0);          -- shared by all lanes
-    i_wgt       : in std_logic_vector(LANES*9*ACT_W-1 downto 0);
-    i_bias      : in std_logic_vector(LANES*ACC_W-1 downto 0);
-    o_acc       : out std_logic_vector(LANES*ACC_W-1 downto 0);
+    i_win : in std_logic_vector(9*ACT_W-1 downto 0); -- shared by all lanes
+    i_wgt : in std_logic_vector(LANES*9*ACT_W-1 downto 0);
+    i_bias : in std_logic_vector(LANES*ACC_W-1 downto 0);
+    o_acc : out std_logic_vector(LANES*ACC_W-1 downto 0);
     o_acc_valid : out std_logic
   );
 end entity;
@@ -469,12 +476,12 @@ Replaces `conv_engine_v1`: runs the layer, drives the loader, line buffers, wind
 entity layer_sequencer is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_start     : in std_logic;
+    i_cfg : in layer_cfg_t;
+    i_start : in std_logic;
     o_busy, o_done, o_error : out std_logic;
-    o_cycles    : out unsigned(31 downto 0);
+    o_cycles : out unsigned(31 downto 0);
     -- control signals to weight_loader, line_buffer fill (axi_master_rd commands),
-    --   window_gen, pe_array (en, first, last, weight and bias addresses), writeback
+    -- window_gen, pe_array (en, first, last, weight and bias addresses), writeback
   );
 end entity;
 ```
@@ -491,16 +498,16 @@ Packs the 16 accumulators of one output pixel into a write stream for `axi_maste
 
 ```vhdl
 entity writeback is
-  generic ( FUSED : boolean := false );               -- true from step 4.6
+  generic ( FUSED : boolean := false ); -- true from step 4.6
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_pix_valid : in std_logic;  o_pix_ready : out std_logic;
-    i_pix_acc   : in std_logic_vector(LANES*ACC_W-1 downto 0);
+    i_cfg : in layer_cfg_t;
+    i_pix_valid : in std_logic; o_pix_ready : out std_logic;
+    i_pix_acc : in std_logic_vector(LANES*ACC_W-1 downto 0);
     i_pix_oy, i_pix_ox, i_pix_kblk : in unsigned(...);
     -- FUSED only: skip_valid/skip_data from skip_reader
     -- write command and data ports of axi_master_wr
-    o_pix_done  : out std_logic
+    o_pix_done : out std_logic
   );
 end entity;
 ```
@@ -513,13 +520,13 @@ end entity;
 entity requant is
   port (
     i_clk, i_rst : in std_logic;
-    i_valid     : in std_logic;
-    i_acc       : in acc_t;
-    i_m0        : in unsigned(MULT_W-1 downto 0);
-    i_shift     : in unsigned(5 downto 0);            -- 16 to 26 in the current export
-    o_valid     : out std_logic;
-    o_y_wide    : out signed(ACC_W-1 downto 0);       -- unclipped
-    o_y_relu8   : out act_t                           -- clipped to 0..127
+    i_valid : in std_logic;
+    i_acc : in acc_t;
+    i_m0 : in unsigned(MULT_W-1 downto 0);
+    i_shift : in unsigned(5 downto 0); -- 16 to 26 in the current export
+    o_valid : out std_logic;
+    o_y_wide : out signed(ACC_W-1 downto 0); -- unclipped
+    o_y_relu8 : out act_t -- clipped to 0..127
   );
 end entity;
 ```
@@ -536,11 +543,11 @@ Reads the skip tensor from DDR in step with the output pixels: the block input f
 entity skip_reader is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg       : in layer_cfg_t;
-    i_req_valid : in std_logic;  o_req_ready : out std_logic;
+    i_cfg : in layer_cfg_t;
+    i_req_valid : in std_logic; o_req_ready : out std_logic;
     i_req_oy, i_req_ox, i_req_kblk : in unsigned(...);
     o_skip_valid : out std_logic; i_skip_ready : in std_logic;
-    o_skip_data  : out std_logic_vector(LANES*ACT_W-1 downto 0)   -- or wider, see open point 6
+    o_skip_data : out std_logic_vector(LANES*ACT_W-1 downto 0) -- or wider, see open point 6
     -- read command and response ports of axi_master_rd
   );
 end entity;

@@ -13,18 +13,18 @@ use work.camus_pkg.all;
 
 entity conv_engine_v2 is
     generic (
-        G_FIFO_DEPTH : natural := 8;     -- result fifo, at least 4
-        G_W_INIT : string;               -- path of w_rom.mem
-        G_B_INIT : string;               -- path of b_rom.mem
-        G_W_BYTES : positive;            -- W_ROM_BYTES
-        G_B_WORDS : positive             -- B_ROM_WORDS
+        G_FIFO_DEPTH : natural := 8; -- result fifo, at least 4
+        G_W_INIT : string; -- path of w_rom.mem
+        G_B_INIT : string; -- path of b_rom.mem
+        G_W_BYTES : positive; -- W_ROM_BYTES
+        G_B_WORDS : positive -- B_ROM_WORDS
     );
     port (
         i_clk, i_rst : in std_logic;
         i_cfg : in layer_cfg_t;
         i_start : in std_logic;
-        o_busy, o_done, o_error : out std_logic;     -- done and error are one clock pulses
-        o_cycles : out unsigned(31 downto 0);        -- clocks from start until done, write drain included
+        o_busy, o_done, o_error : out std_logic; -- done and error are one clock pulses
+        o_cycles : out unsigned(31 downto 0); -- clocks from start until done, write drain included
         -- axi_master_rd command and response
         o_rd_cmd_valid : out std_logic;
         i_rd_cmd_ready : in std_logic;
@@ -63,7 +63,7 @@ architecture rtl of conv_engine_v2 is
     end function log2c;
 
     constant C_BEAT_BYTES : natural := AXI_DATA_W / 8;
-    constant C_OFF_W      : natural := log2c(C_BEAT_BYTES);   -- address bits inside a beat
+    constant C_OFF_W : natural := log2c(C_BEAT_BYTES); -- address bits inside a beat
 
     type rstate_t is (R_IDLE, R_X_CMD, R_X_RSP, R_GO);
     type wstate_t is (W_IDLE, W_SEND, W_RSP);

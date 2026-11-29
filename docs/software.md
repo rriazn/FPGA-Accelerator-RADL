@@ -112,8 +112,8 @@ Weights are int8 `[K][C][FY][FX]` row-major, biases int32 `[K]`, for each layer 
 
 ```sh
 cd c
-make run              # builds and runs camus_naive_O0 and camus_naive_O2 on ../build/export
-./camus_naive_O2 ../build/export 50   # 50 passes over the test set, e.g. for a long power measurement
+make run # builds and runs camus_naive_O0 and camus_naive_O2 on ../build/export
+./camus_naive_O2 ../build/export 50 # 50 passes over the test set, e.g. for a long power measurement
 ./camus_naive_O2 ../build/export 1 10 # first 10 test frames only, quick check
 ```
 
@@ -121,7 +121,7 @@ Needs gcc and make; on the board (ZedBoard, Cortex-A9) the same commands build a
 
 ```powershell
 docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make run
-docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make package   # static ARMv7 binaries in c/armhf/ + build/board.tar.gz for the board
+docker run --rm -v "${PWD}:/work" -w /work/c radl-tf1 make package # static ARMv7 binaries in c/armhf/ + build/board.tar.gz for the board
 ```
 
 On the board, `c/board_run.sh` records the conditions and runs both binaries pinned to one core; see `docs/board-session.md`.
@@ -134,10 +134,10 @@ Host results (x86 under Docker, not the board, so only useful as a correctness c
 
 ```sh
 cd c
-make run-accel        # builds accel_probe and camus_accel and runs both on the stand-in
-./camus_accel ../build/export 10      # first 10 test frames only
+make run-accel # builds accel_probe and camus_accel and runs both on the stand-in
+./camus_accel ../build/export 10 # first 10 test frames only
 # on the board, as root:
-./accel_probe --regs 0x40000000 --mem 0x1F000000:0x1000000       # bring-up test, run this first
+./accel_probe --regs 0x40000000 --mem 0x1F000000:0x1000000 # bring-up test, run this first
 ./camus_accel ../build/export 2 --regs 0x40000000 --mem 0x1F000000:0x1000000
 ```
 

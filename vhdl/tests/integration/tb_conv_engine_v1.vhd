@@ -1,13 +1,18 @@
 -- integration test: conv_engine_v1 (layer_setup + loop_nest + addr_gen + mac_int8 + conv_core_v1) with a command level DDR model
 -- the model stands in for axi_master_rd and axi_master_wr, with random ready delays and response latencies
+-- G_ENGINE = 2 tests conv_engine_v2 instead: weights and bias come from the ROM image of export.py (weight_rom),
+-- W_BASE and B_BASE are ROM byte offsets, the model fails on any read outside the x region (no w or bias reads)
+-- G_ROM_ERR (v2 only): 1 = W_BASE one byte too high, 2 = B_BASE + 2, 3 = B_BASE one word too high, expects o_error with o_done,
+-- every result written once, values not compared (use with a layer at the end of the image, tiny_b)
 -- G_LAYER is a golden layer (stem, b1c1, b1c2, b2c1, b2c2, b2sc, b3c1, b3c2, b3sc) compared with <layer>_acc.mem,
 -- or a small layer with random data and a reference convolution in this file (tiny_a to tiny_e)
 -- tiny_e with a large G_MAX_WLAT and a small G_FIFO checks that i_ce is held back before the result fifo overflows
 -- checks: every result word written once with the right bytes, nothing else written, read counts (x only at
 -- non-padding positions, bias once per output element), protocol rules, o_done after the last write, o_error, second run
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,conv_engine_v1}.vhd tests/integration/tb_conv_engine_v1.vhd
+--   ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd tests/integration/tb_conv_engine_v1.vhd
 --   ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=tiny_b
+--   ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=1
 --   ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=b3sc -gG_FRAME=f000 -gG_RUNS=1
 library ieee;
 use ieee.std_logic_1164.all;
@@ -16,9 +21,13 @@ use ieee.math_real.all;
 use std.textio.all;
 
 use work.camus_pkg.all;
+use work.quant_pkg.all;
+use work.rom_image_pkg.all;
 
 entity tb_conv_engine_v1 is
     generic (
+        G_ENGINE  : natural range 1 to 2 := 1;
+        G_ROM_ERR : natural range 0 to 3 := 0;
         G_LAYER   : string := "tiny_a";
         G_FRAME   : string := "f000";
         G_EXPORT  : string := "../build/export";
@@ -66,6 +75,23 @@ architecture sim of tb_conv_engine_v1 is
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
     end function get_shape;
+
+    -- v2: ROM byte offsets (W_BASE, B_BASE) of the small layers, inside the network image on purpose
+    type t_off is record
+        w, b : natural;
+    end record;
+
+    function tiny_rom_off(name : string) return t_off is
+    begin
+        if    name = "tiny_a" then return (0, 0);
+        elsif name = "tiny_b" then return (W_ROM_BYTES - 18 * 20 * 9, 4 * (B_ROM_WORDS - 18));   -- ends on the last byte and word
+        elsif name = "tiny_c" then return (12345, 4 * 77);
+        elsif name = "tiny_d" then return (1, 4);
+        elsif name = "tiny_e" then return (40000, 4 * 300);
+        end if;
+        report "no ROM offset for " & name severity failure;
+        return (0, 0);
+    end function tiny_rom_off;
 
     constant C_SHAPE : t_shape := get_shape(G_LAYER);
     constant C_OH    : natural := out_dim(C_SHAPE.h, C_SHAPE.fy, C_SHAPE.stride, C_SHAPE.pad);
@@ -132,21 +158,45 @@ begin
         wait;
     end process clk_gen;
 
-    dut : entity work.conv_engine_v1
-        generic map (G_FIFO_DEPTH => G_FIFO)
-        port map (
-            i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
-            o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
-            o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
-            o_rd_cmd_len => s_rd_cmd_len,
-            i_rd_rsp_valid => s_rd_rsp_valid, o_rd_rsp_ready => s_rd_rsp_ready, i_rd_rsp_data => s_rd_rsp_data,
-            i_rd_rsp_last => s_rd_rsp_last, i_rd_rsp_error => s_rd_rsp_error,
-            o_wr_cmd_valid => s_wr_cmd_valid, i_wr_cmd_ready => s_wr_cmd_ready, o_wr_cmd_addr => s_wr_cmd_addr,
-            o_wr_cmd_len => s_wr_cmd_len,
-            o_wr_data_valid => s_wr_data_valid, i_wr_data_ready => s_wr_data_ready, o_wr_data => s_wr_data,
-            o_wr_strb => s_wr_strb, o_wr_last => s_wr_last,
-            i_wr_done => s_wr_done, i_wr_error => s_wr_error
-        );
+    gen_v1 : if G_ENGINE = 1 generate
+        dut : entity work.conv_engine_v1
+            generic map (G_FIFO_DEPTH => G_FIFO)
+            port map (
+                i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
+                o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
+                o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
+                o_rd_cmd_len => s_rd_cmd_len,
+                i_rd_rsp_valid => s_rd_rsp_valid, o_rd_rsp_ready => s_rd_rsp_ready, i_rd_rsp_data => s_rd_rsp_data,
+                i_rd_rsp_last => s_rd_rsp_last, i_rd_rsp_error => s_rd_rsp_error,
+                o_wr_cmd_valid => s_wr_cmd_valid, i_wr_cmd_ready => s_wr_cmd_ready, o_wr_cmd_addr => s_wr_cmd_addr,
+                o_wr_cmd_len => s_wr_cmd_len,
+                o_wr_data_valid => s_wr_data_valid, i_wr_data_ready => s_wr_data_ready, o_wr_data => s_wr_data,
+                o_wr_strb => s_wr_strb, o_wr_last => s_wr_last,
+                i_wr_done => s_wr_done, i_wr_error => s_wr_error
+            );
+    end generate gen_v1;
+
+    gen_v2 : if G_ENGINE = 2 generate
+        dut : entity work.conv_engine_v2
+            generic map (
+                G_FIFO_DEPTH => G_FIFO,
+                G_W_INIT => G_EXPORT & "/w_rom.mem", G_B_INIT => G_EXPORT & "/b_rom.mem",
+                G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS
+            )
+            port map (
+                i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
+                o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
+                o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
+                o_rd_cmd_len => s_rd_cmd_len,
+                i_rd_rsp_valid => s_rd_rsp_valid, o_rd_rsp_ready => s_rd_rsp_ready, i_rd_rsp_data => s_rd_rsp_data,
+                i_rd_rsp_last => s_rd_rsp_last, i_rd_rsp_error => s_rd_rsp_error,
+                o_wr_cmd_valid => s_wr_cmd_valid, i_wr_cmd_ready => s_wr_cmd_ready, o_wr_cmd_addr => s_wr_cmd_addr,
+                o_wr_cmd_len => s_wr_cmd_len,
+                o_wr_data_valid => s_wr_data_valid, i_wr_data_ready => s_wr_data_ready, o_wr_data => s_wr_data,
+                o_wr_strb => s_wr_strb, o_wr_last => s_wr_last,
+                i_wr_done => s_wr_done, i_wr_error => s_wr_error
+            );
+    end generate gen_v2;
 
     -- DDR model, test control and checks in one process, so the model state needs no sharing
     ddr : process
@@ -185,6 +235,28 @@ begin
         variable v_p_wstrb : std_logic_vector(C_BEAT-1 downto 0) := (others => '0');
         variable v_run : natural := 0;
         variable v_exp_err : boolean;
+        -- v2: ROM offsets of the layer, and the W_BASE and B_BASE written to the engine (differ with G_ROM_ERR)
+        variable v_w_off, v_b_off, v_w_cfg, v_b_cfg : natural := 0;
+
+        -- the ROM image of export.py, the reference of v2 reads its weights and bias from here, not from the .mem of the layer
+        impure function img_w return i8_vec is
+        begin
+            if G_ENGINE = 2 then
+                return read_i8_mem(G_EXPORT & "/w_rom.mem", W_ROM_BYTES);
+            end if;
+            return (0 => (others => '0'));
+        end function img_w;
+
+        impure function img_b return i32_vec is
+        begin
+            if G_ENGINE = 2 then
+                return read_i32_mem(G_EXPORT & "/b_rom.mem", B_ROM_WORDS);
+            end if;
+            return (0 => (others => '0'));
+        end function img_b;
+
+        constant C_W_IMG : i8_vec := img_w;
+        constant C_B_IMG : i32_vec := img_b;
 
         procedure fail(msg : string) is
         begin
@@ -265,8 +337,14 @@ begin
                         if v_rd_addr >= C_OUT_BASE then
                             fail("read from the result region");
                         elsif v_rd_addr >= C_B_BASE then
+                            if G_ENGINE = 2 then
+                                fail("v2 read from the bias region");
+                            end if;
                             v_rd_b := v_rd_b + 1;
                         elsif v_rd_addr >= C_W_BASE then
+                            if G_ENGINE = 2 then
+                                fail("v2 read from the weight region");
+                            end if;
                             v_rd_w := v_rd_w + 1;
                         elsif v_rd_addr >= C_IN_BASE then
                             v_rd_x := v_rd_x + 1;
@@ -411,12 +489,24 @@ begin
                     end loop;
                 end loop;
             end loop;
-            for i in 0 to v_n_w - 1 loop
-                v_w_mem(i) := to_signed(rnd(-128, 127), ACT_W);
-            end loop;
-            for i in 0 to v_n_b - 1 loop
-                v_b_mem(i) := to_signed(rnd(-100000, 100000), ACC_W);
-            end loop;
+            if G_ENGINE = 2 then
+                -- the layer uses the bytes of the network image at its offsets as its weights
+                assert v_w_off + v_n_w <= W_ROM_BYTES and v_b_off / 4 + v_n_b <= B_ROM_WORDS
+                    report "layer does not fit in the ROM image" severity failure;
+                for i in 0 to v_n_w - 1 loop
+                    v_w_mem(i) := C_W_IMG(v_w_off + i);
+                end loop;
+                for i in 0 to v_n_b - 1 loop
+                    v_b_mem(i) := C_B_IMG(v_b_off / 4 + i);
+                end loop;
+            else
+                for i in 0 to v_n_w - 1 loop
+                    v_w_mem(i) := to_signed(rnd(-128, 127), ACT_W);
+                end loop;
+                for i in 0 to v_n_b - 1 loop
+                    v_b_mem(i) := to_signed(rnd(-100000, 100000), ACC_W);
+                end loop;
+            end if;
             for k in 0 to C_SHAPE.k - 1 loop
                 for oy in 0 to C_OH - 1 loop
                     for ox in 0 to C_OW - 1 loop
@@ -451,7 +541,7 @@ begin
                 if v_exp_valid(i) then
                     if v_wmask(i) /= "1111" then
                         check(false, "result " & integer'image(i) & " was not fully written, mask " & to_string(v_wmask(i)));
-                    elsif v_out_mem(i) /= v_exp_mem(i) then
+                    elsif G_ROM_ERR = 0 and v_out_mem(i) /= v_exp_mem(i) then
                         check(false, "result " & integer'image(i) & ": got " & integer'image(to_integer(v_out_mem(i)))
                               & ", expected " & integer'image(to_integer(v_exp_mem(i))));
                     end if;
@@ -461,11 +551,40 @@ begin
             end loop;
         end procedure compare;
     begin
+        assert G_ENGINE = 2 or G_ROM_ERR = 0 report "G_ROM_ERR needs G_ENGINE = 2" severity failure;
+        -- ROM offsets of the layer (v2)
+        if G_ENGINE = 2 then
+            if C_SHAPE.golden then
+                rom_map_lookup(G_EXPORT & "/rom_map.txt", G_LAYER, v_w_off, v_b_off);
+            else
+                v_w_off := tiny_rom_off(G_LAYER).w;
+                v_b_off := tiny_rom_off(G_LAYER).b;
+            end if;
+            v_w_cfg := v_w_off;
+            v_b_cfg := v_b_off;
+            case G_ROM_ERR is
+                when 1 => v_w_cfg := v_w_off + 1;
+                when 2 => v_b_cfg := v_b_off + 2;
+                when 3 => v_b_cfg := v_b_off + 4;
+                when others => null;
+            end case;
+        end if;
         -- data
         if C_SHAPE.golden then
             load_i8(G_EXPORT & "/golden/" & G_FRAME & "/" & G_LAYER & "_in.mem", v_x_mem, v_n_x);
-            load_i8(G_EXPORT & "/" & G_LAYER & "_w.mem", v_w_mem, v_n_w);
-            load_i32(G_EXPORT & "/" & G_LAYER & "_b.mem", v_b_mem, v_n_b);
+            if G_ENGINE = 2 then
+                v_n_w := C_SHAPE.k * C_SHAPE.c * C_SHAPE.fy * C_SHAPE.fx;
+                v_n_b := C_SHAPE.k;
+                for i in 0 to v_n_w - 1 loop
+                    v_w_mem(i) := C_W_IMG(v_w_off + i);
+                end loop;
+                for i in 0 to v_n_b - 1 loop
+                    v_b_mem(i) := C_B_IMG(v_b_off / 4 + i);
+                end loop;
+            else
+                load_i8(G_EXPORT & "/" & G_LAYER & "_w.mem", v_w_mem, v_n_w);
+                load_i32(G_EXPORT & "/" & G_LAYER & "_b.mem", v_b_mem, v_n_b);
+            end if;
             load_i32(G_EXPORT & "/golden/" & G_FRAME & "/" & G_LAYER & "_acc.mem", v_exp_mem, v_n_exp);
             assert v_n_x = C_SHAPE.c * C_SHAPE.h * C_SHAPE.w report "input size " & integer'image(v_n_x) severity failure;
             assert v_n_w = C_SHAPE.k * C_SHAPE.c * C_SHAPE.fy * C_SHAPE.fx report "weight count " & integer'image(v_n_w) severity failure;
@@ -500,6 +619,10 @@ begin
             s_cfg.pad <= C_SHAPE.pad;
             s_cfg.in_lanes <= C_SHAPE.inl;
             s_cfg.out_lanes <= C_SHAPE.outl;
+            if G_ENGINE = 2 then
+                s_cfg.w_base <= to_unsigned(v_w_cfg, AXI_ADDR_W);
+                s_cfg.b_base <= to_unsigned(v_b_cfg, AXI_ADDR_W);
+            end if;
             tick;
             s_start <= '1';
             tick;
@@ -518,11 +641,16 @@ begin
             -- the values read now are those of the clock in which o_done was high
             check(s_busy = '0', "busy is still high with done");
             check(v_rphase = 0 and v_wphase = 0 and not v_have_cmd and not v_have_data, "done while a transfer is pending");
-            v_exp_err := run = 1 and (G_ERR_RD > 0 or G_ERR_WR > 0);
+            v_exp_err := (run = 1 and (G_ERR_RD > 0 or G_ERR_WR > 0)) or G_ROM_ERR > 0;
             check((s_error = '1') = v_exp_err, "o_error is " & std_logic'image(s_error) & " in run " & integer'image(run));
             compare;
-            check(v_rd_w = C_TERMS, "weight reads " & integer'image(v_rd_w) & ", expected " & integer'image(C_TERMS));
-            check(v_rd_b = C_OUTS, "bias reads " & integer'image(v_rd_b) & ", expected " & integer'image(C_OUTS));
+            if G_ENGINE = 2 then
+                check(v_rd_w = 0, "weight reads " & integer'image(v_rd_w) & ", expected 0");
+                check(v_rd_b = 0, "bias reads " & integer'image(v_rd_b) & ", expected 0");
+            else
+                check(v_rd_w = C_TERMS, "weight reads " & integer'image(v_rd_w) & ", expected " & integer'image(C_TERMS));
+                check(v_rd_b = C_OUTS, "bias reads " & integer'image(v_rd_b) & ", expected " & integer'image(C_OUTS));
+            end if;
             check(v_rd_x = C_X_READS, "input reads " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_READS));
             check(v_wr_count = C_OUTS, "write commands " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
             check(to_integer(s_cycles) > C_TERMS, "o_cycles " & integer'image(to_integer(s_cycles)) & " is not above the MAC count");

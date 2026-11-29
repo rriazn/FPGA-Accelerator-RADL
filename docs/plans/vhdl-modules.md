@@ -31,6 +31,7 @@ Companion to `architecture-spec.md` (behavior, layout, registers), `architecture
 | `axi_pkg` (AXI constants, per-board limits, burst split rule) | `../axi_pkg.vhd` | v1, target | 2.3 | Sys |
 | `mac_int8` | `mac_int8.vhd` | v1 | 1.1 | Core |
 | `conv_engine_v1` | `conv_engine_v1.vhd` | v1 | 2.1 | Core |
+| `conv_engine_v2` | `conv_engine_v2.vhd` | v2 | 4.1 | Core |
 | `conv_accel_top` | `../conv_accel_top.vhd` | v1, target | 2.3 | Core, Sys |
 | `weight_rom` | `weight_rom.vhd` | v2 | 4.1 | Core |
 | `weight_store` | `weight_store.vhd` | target (4.3) | 4.1 | Core |
@@ -303,6 +304,15 @@ end entity;
 - Command and write data may be presented at the same time and accepted in any order.
 
 **Speed.** A MAC takes about 8 clocks with a master that answers in the cycle after the command, and about 12 with a few clocks of latency (all reads are sequential and there is one term at a time). That is the baseline, the later steps remove it with line buffers, bursts and the PE array.
+
+### `conv_engine_v2` (4.1, weights in ROM)
+
+`conv_engine_v1` with the weight and bias reads replaced by `weight_rom` (plan: [weights-in-bram.md](weights-in-bram.md)). File `conv_engine_v2.vhd`, same testbench as v1 (`tb_conv_engine_v1 -gG_ENGINE=2`). Ports as `conv_engine_v1`, plus generics `G_W_INIT`, `G_B_INIT`, `G_W_BYTES`, `G_B_WORDS` that go to `weight_rom` (no defaults, the wrappers pass `quant_pkg` values). `i_cfg.w_base` and `i_cfg.b_base` are **byte offsets into the ROMs** (`rom_map.txt`), not DDR addresses; `in_base` and `out_base` stay DDR addresses.
+
+- **Read side:** states `R_IDLE`, `R_X_CMD`, `R_X_RSP`, `R_GO`, one DDR read per term and none at padding positions. `weight_rom` gets the core's `o_w_addr`, `o_b_addr` and `i_en => s_ce`, its outputs go straight to the core's `i_w_data` and `i_b_data`: the core's port contract is the BRAM contract, so nothing is latched.
+- **Padding fast path:** in `R_IDLE` a term with `o_term_valid = 1` and `o_x_rd = 0` gets `i_ce` at once (if the result fifo allows). That term can be the bias term of an output element, the ROM is enabled by the same `i_ce`, so the bias is still read.
+- **Range error (proposal):** at a clock with `i_ce = 1` and `o_term_valid = 1`, `s_err` is set if `o_w_addr >= G_W_BYTES`, or if `o_b_rd = 1` and the bias address is not word aligned or `>= 4 * G_B_WORDS`. The ROM reads 0 there, the layer runs to the end and `o_error` comes with `o_done`, as for a bus error in v1.
+- **Write side, result fifo, done, cycle count:** unchanged.
 
 ---
 

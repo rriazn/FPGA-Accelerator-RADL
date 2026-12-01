@@ -1,11 +1,13 @@
 /* Runs one conv layer of ResNet-8 on the accelerator and compares the int32 accumulators with the golden vectors
  *
- * accel_golden <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size>]
+ * accel_golden <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir>]
  * layer = stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc, frame = golden frame directory (default f000)
  * without options it runs on the stand-in (accel_sim.c), which also checks the golden files against the layouts
+ * --sim-rom = the stand-in as the VERSION 2 accelerator (weights in ROM)
  *
  * reads <export_dir>/layers.txt, <layer>_w.mem, <layer>_b.mem and <export_dir>/golden/<frame>/<layer>_in.mem and
  * <layer>_acc.mem, the same files the VHDL testbenches use (hardware layout: input blocked with 16 lanes, lanes = 1 for the stem)
+ * VERSION 2 (read from the accelerator): the weights are not read or uploaded, the offsets come from rom_map.txt
  * the golden directory is not part of the board package (make package), copy golden/<frame> to the board by hand
  * exit code 1 if any accumulator differs, 2 on bad input
  */
@@ -15,7 +17,9 @@
 #include <string.h>
 
 #include "accel.h"
+#include "accel_regs.h"
 #include "platform_cli.h"
+#include "rom_map.h"
 
 typedef struct {
     const char *name;
@@ -52,7 +56,7 @@ int main(int argc, char **argv) {
     const char *backend;
     platform_t p = platform_open(&argc, argv, &backend);
     if (argc < 3 || argc > 4) {
-        fprintf(stderr, "usage: %s <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size>]\n", argv[0]);
+        fprintf(stderr, "usage: %s <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir>]\n", argv[0]);
         return 2;
     }
     const char *dir = argv[1], *layer = argv[2], *frame = argc > 3 ? argv[3] : "f000";
@@ -83,25 +87,41 @@ int main(int argc, char **argv) {
     int OH = accel_out_dim(H, FY, stride, pad), OW = accel_out_dim(W, FX, stride, pad);
     size_t n_in = (size_t)C * H * W, n_w = (size_t)K * C * FY * FX, n_out = (size_t)K * OH * OW;
 
+    int version = accel_version(&p);
+    if (version != ACCEL_VERSION_DDR && version != ACCEL_VERSION_ROM) die("unknown accelerator VERSION", "(not 0 or 2)");
+    int rom = version == ACCEL_VERSION_ROM;
+    uint32_t w_off = 0, b_off = 0, w_bytes;
+    if (rom) {
+        if (rom_map_lookup(dir, layer, &w_off, &w_bytes, &b_off)) die("layer missing in rom_map.txt:", layer);
+        if (w_bytes != n_w) die("rom_map.txt and layers.txt differ on", layer);
+    }
+
     int8_t *x = malloc(n_in), *w = malloc(n_w);
     int32_t *b = malloc(4 * (size_t)K), *exp = malloc(4 * n_out), *got = malloc(4 * n_out);
-    snprintf(path, sizeof path, "%s/%s_w.mem", dir, layer);
-    read_mem(path, 8, n_w, w);
-    snprintf(path, sizeof path, "%s/%s_b.mem", dir, layer);
-    read_mem(path, 32, K, b);
+    if (!rom) {
+        snprintf(path, sizeof path, "%s/%s_w.mem", dir, layer);
+        read_mem(path, 8, n_w, w);
+        snprintf(path, sizeof path, "%s/%s_b.mem", dir, layer);
+        read_mem(path, 32, K, b);
+    }
     snprintf(path, sizeof path, "%s/golden/%s/%s_in.mem", dir, frame, layer);
     read_mem(path, 8, n_in, x);
     snprintf(path, sizeof path, "%s/golden/%s/%s_acc.mem", dir, frame, layer);
     read_mem(path, 32, n_out, exp);
 
-    dma_buf_t dx = p.alloc(p.ctx, n_in), dw = p.alloc(p.ctx, n_w), db = p.alloc(p.ctx, 4 * (size_t)K), dout = p.alloc(p.ctx, 4 * n_out);
+    dma_buf_t dx = p.alloc(p.ctx, n_in), dout = p.alloc(p.ctx, 4 * n_out), dw = {0}, db = {0};
+    if (!rom) {
+        dw = p.alloc(p.ctx, n_w);
+        db = p.alloc(p.ctx, 4 * (size_t)K);
+        dma_copy(dw.virt, w, n_w);
+        dma_copy(db.virt, b, 4 * (size_t)K);
+    }
     dma_copy(dx.virt, x, n_in);
-    dma_copy(dw.virt, w, n_w);
-    dma_copy(db.virt, b, 4 * (size_t)K);
     memset(got, 0x5A, 4 * n_out);
     dma_copy(dout.virt, got, 4 * n_out); /* an unwritten word then shows up as a mismatch */
 
-    accel_layer_t a = {C, K, H, W, FY, FX, stride, pad, g->in_lanes, ACCEL_LANES, &dx, &dw, &db, &dout};
+    accel_layer_t a = {C, K, H, W, FY, FX, stride, pad, g->in_lanes, ACCEL_LANES, &dx, rom ? NULL : &dw, rom ? NULL : &db, &dout,
+                       w_off, b_off};
     uint32_t cycles = 0;
     int rc = accel_run(&p, &a, &cycles);
     if (rc != ACCEL_OK) {
@@ -114,8 +134,8 @@ int main(int argc, char **argv) {
     size_t bad = 0;
     for (size_t i = 0; i < n_out; i++)
         if (got[i] != exp[i] && bad++ < 5) printf("  word %zu: got %d, expected %d\n", i, got[i], exp[i]);
-    printf("%s frame %s on %s: %zu results, %zu differ, CYCLES %u: %s\n", layer, frame, backend, n_out, bad, cycles,
-           bad ? "FAIL" : "bit-exact");
+    printf("%s frame %s on %s%s: %zu results, %zu differ, CYCLES %u: %s\n", layer, frame, backend, rom ? " (VERSION 2)" : "", n_out, bad,
+           cycles, bad ? "FAIL" : "bit-exact");
     platform_close();
     return bad != 0;
 }

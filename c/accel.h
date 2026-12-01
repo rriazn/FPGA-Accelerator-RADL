@@ -34,9 +34,11 @@ typedef struct {
     void (*invalidate)(void *ctx, const dma_buf_t *b); /* the accelerator wrote it, the ARM will read it */
 } platform_t;
 
+/* wt == NULL: weights in the ROM (VERSION 2), w_off and b_off go to W_BASE and B_BASE and bias is unused */
 typedef struct {
     int c, k, h, w, fy, fx, stride, pad, in_lanes, out_lanes;
     const dma_buf_t *in, *wt, *bias, *out;
+    uint32_t w_off, b_off;
 } accel_layer_t;
 
 /* element index of channel c at (y, x) of an h x w map with l lanes, same formula as camus_pkg.elem_addr */
@@ -53,6 +55,9 @@ static inline void dma_copy(void *dst, const void *src, size_t n) {
     const volatile uint8_t *s = src;
     while (n--) *d++ = *s++;
 }
+
+/* VERSION register: ACCEL_VERSION_DDR (0) or ACCEL_VERSION_ROM (2), read it once before the first layer */
+int accel_version(const platform_t *p);
 
 /* run one conv layer: flush the inputs, write the registers, start, poll STATUS, invalidate the output
  * returns ACCEL_OK or an ACCEL_ERR_*, *cycles gets the CYCLES register on success (cycles may be NULL) */

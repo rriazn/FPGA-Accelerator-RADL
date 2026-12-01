@@ -13,7 +13,8 @@ static sim_t *g_sim;
 static board_t *g_board;
 
 static void usage_die(const char *msg, const char *arg) {
-    fprintf(stderr, "error: %s %s\n(--regs <addr> --mem <addr>:<size>, both or none)\n", msg, arg);
+    fprintf(stderr, "error: %s %s\n(--regs <addr> --mem <addr>:<size>, both or none; --sim-rom <export_dir> only without them)\n",
+            msg, arg);
     exit(2);
 }
 
@@ -25,13 +26,14 @@ static unsigned long long number(const char *s, const char *what) {
 }
 
 platform_t platform_open(int *argc, char **argv, const char **name) {
-    const char *regs = NULL, *mem = NULL;
+    const char *regs = NULL, *mem = NULL, *sim_rom = NULL;
     int n = 1;
     for (int i = 1; i < *argc; i++) {
-        if (!strcmp(argv[i], "--regs") || !strcmp(argv[i], "--mem")) {
+        if (!strcmp(argv[i], "--regs") || !strcmp(argv[i], "--mem") || !strcmp(argv[i], "--sim-rom")) {
             if (i + 1 >= *argc) usage_die("missing value after", argv[i]);
             if (!strcmp(argv[i], "--regs")) regs = argv[i + 1];
-            else mem = argv[i + 1];
+            else if (!strcmp(argv[i], "--mem")) mem = argv[i + 1];
+            else sim_rom = argv[i + 1];
             i++;
         } else {
             argv[n++] = argv[i];
@@ -39,9 +41,11 @@ platform_t platform_open(int *argc, char **argv, const char **name) {
     }
     *argc = n;
 
+    if (sim_rom && (regs || mem)) usage_die("--sim-rom is for the stand-in, not with", regs ? "--regs" : "--mem");
     if (!regs && !mem) {
         *name = "stand-in";
         g_sim = sim_create(SIM_ARENA);
+        if (sim_rom && sim_load_rom(g_sim, sim_rom)) usage_die("cannot read w_rom.mem and b_rom.mem in", sim_rom);
         return sim_platform(g_sim);
     }
     if (!regs || !mem) usage_die("both options are needed:", regs ? "--mem" : "--regs");

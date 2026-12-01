@@ -4,9 +4,9 @@
 Pure arithmetic, standard library only. Every assumption is a command line parameter,
 the defaults are placeholders until the board and block design numbers are known.
 
-  python tools/perf_model.py                       summary of all configurations
-  python tools/perf_model.py --per-layer v4        per-layer table of one configuration
-  python tools/perf_model.py --sweep-latency       v1 over several DDR read latencies
+  python tools/perf_model.py summary of all configurations
+  python tools/perf_model.py --per-layer v4 per-layer table of one configuration
+  python tools/perf_model.py --sweep-latency v1 over several DDR read latencies
   python tools/perf_model.py --axi-bits 64 --rd-latency 60 --arm-ms 5
 """
 import argparse
@@ -42,7 +42,7 @@ CONFIGS = [
     Config("v4-8", 8, 9, True, False, "8 lanes x 9 MACs"),
     Config("v4-p", 16, 9, True, True, "16 x 9, 1x1 layers use 9 input channels"),
 ]
-BLOCK = 16   # channel block of the memory layout
+BLOCK = 16 # channel block of the memory layout
 
 
 def ceil_div(a, b):
@@ -93,12 +93,12 @@ def compute_cycles(cfg, l, oh, ow):
 def ddr_bytes(cfg, l, oh, ow, valid, macs, args):
     """useful bytes moved over the AXI port for one layer, and for v1 the number of single beat reads"""
     if not cfg.buffered:
-        reads = valid + macs + l.k * oh * ow           # x (not in padding), w, bias per output
+        reads = valid + macs + l.k * oh * ow # x (not in padding), w, bias per output
         writes = l.k * oh * ow
         return (reads + writes) * args.axi_bits // 8, reads
-    cin = l.c if l.c == 1 else ceil_div(l.c, BLOCK) * BLOCK     # single channel input stays plain
-    x = cin * l.h * l.w                                         # every input pixel read once
-    out = ceil_div(l.k, BLOCK) * BLOCK * oh * ow * 4            # int32, blocked layout
+    cin = l.c if l.c == 1 else ceil_div(l.c, BLOCK) * BLOCK # single channel input stays plain
+    x = cin * l.h * l.w # every input pixel read once
+    out = ceil_div(l.k, BLOCK) * BLOCK * oh * ow * 4 # int32, blocked layout
     w = 0 if args.weights_resident else l.k * l.c * l.fy * l.fx + 4 * l.k
     return x + out + w, 0
 
@@ -162,7 +162,7 @@ def main():
     args = ap.parse_args()
 
     check_layers(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "export", "layers.txt"))
-    clk = args.clock_mhz * 1e3     # clocks per ms
+    clk = args.clock_mhz * 1e3 # clocks per ms
 
     if args.per_layer:
         cfg = next((c for c in CONFIGS if c.name == args.per_layer), None)

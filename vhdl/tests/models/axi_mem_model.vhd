@@ -3,19 +3,19 @@
 -- (.gateflow/plans/axi-ddr-master.md section F7); compile tests/models/axi_mem_model_pkg.vhd and
 -- tests/models/axi_mem_model_shared.vhd first
 -- memory: the shared variable axi_mem of package axi_mem_model_shared, so a testbench preloads and checks it through
---   the backdoor procedures mem_write / mem_read; one model instance per simulation
+-- the backdoor procedures mem_write / mem_read; one model instance per simulation
 -- regions: 4 regions of G_REGION_BYTES at G_BASE_0..3; an AXI write outside every region is a violation,
---   an AXI read outside returns whatever the memory holds (x"A5" if never written)
+-- an AXI read outside returns whatever the memory holds (x"A5" if never written)
 -- behaviour: random AR/AW/W ready (G_READY_PCT), random read and write latency, out-of-order returns across IDs
---   (G_REORDER, always in order within an ID), at most G_ACCEPT outstanding reads and G_ACCEPT outstanding writes,
---   random gaps between R beats, SLVERR for beats inside [G_ERR_ADDR_LO, G_ERR_ADDR_HI) while i_err_en is true
---   (an erroring write beat is not written), W beats may arrive before their AW
+-- (G_REORDER, always in order within an ID), at most G_ACCEPT outstanding reads and G_ACCEPT outstanding writes,
+-- random gaps between R beats, SLVERR for beats inside [G_ERR_ADDR_LO, G_ERR_ADDR_HI) while i_err_en is true
+-- (an erroring write beat is not written), W beats may arrive before their AW
 -- checks (violation_t): AR/AW/W valid and payload stable until the handshake, INCR bursts, full-width size,
---   at most G_MAX_BURST beats, beat-aligned addresses, no 4 KB crossing, WLAST exactly on the last beat,
---   no write outside the regions, no X on the master's valids and readys;
---   G_FAIL_ON_VIOLATION stops the simulation, otherwise the violation is counted (for negative tests)
+-- at most G_MAX_BURST beats, beat-aligned addresses, no 4 KB crossing, WLAST exactly on the last beat,
+-- no write outside the regions, no X on the master's valids and readys;
+-- G_FAIL_ON_VIOLATION stops the simulation, otherwise the violation is counted (for negative tests)
 -- statistics (shared variable axi_stats in axi_mem_model_shared): handshakes, stalls, reorders, errors, acceptance-limit cycles, bursts that
---   end exactly on a 4 KB boundary and violations, for the coverage checks of the testbenches
+-- end exactly on a 4 KB boundary and violations, for the coverage checks of the testbenches
 -- addresses are 32 bit; region bases and the error window are naturals, so they must be below 0x8000_0000
 library ieee;
 use ieee.std_logic_1164.all;
@@ -29,102 +29,102 @@ use work.axi_mem_model_shared.all;
 
 entity axi_mem_model is
     generic (
-        G_DATA_W            : positive := AXI_DATA_W;
-        G_ID_W              : positive := 2;
-        G_ADDR_W            : positive := AXI_ADDR_W;      -- must be 32
-        G_MAX_BURST         : positive := AXI_MAX_BURST;   -- longer bursts are a violation (16 = the ZedBoard's AXI3 port)
-        G_REGION_BYTES      : positive := 262144;          -- 256 KB per region
-        G_BASE_0            : natural := 16#10000000#;
-        G_BASE_1            : natural := 16#20000000#;
-        G_BASE_2            : natural := 16#30000000#;
-        G_BASE_3            : natural := 16#40000000#;
-        G_READY_PCT         : natural := 70;               -- chance per clock that AR, AW and W ready are high
-        G_RD_LAT_MAX        : natural := 3;                -- extra clocks from the AR handshake to the first beat, 0..max
-        G_WR_LAT_MAX        : natural := 3;                -- extra clocks from the last W beat to B, 0..max
-        G_REORDER           : boolean := true;             -- out of order across IDs
-        G_ACCEPT            : positive := 8;               -- outstanding reads, and outstanding writes
-        G_RVALID_GAP_PCT    : natural := 0;                -- chance of an idle clock after each R beat
-        G_ERR_ADDR_LO       : natural := 0;                -- SLVERR window [lo, hi), empty when lo >= hi
-        G_ERR_ADDR_HI       : natural := 0;
+        G_DATA_W : positive := AXI_DATA_W;
+        G_ID_W : positive := 2;
+        G_ADDR_W : positive := AXI_ADDR_W; -- must be 32
+        G_MAX_BURST : positive := AXI_MAX_BURST; -- longer bursts are a violation (16 = the ZedBoard's AXI3 port)
+        G_REGION_BYTES : positive := 262144; -- 256 KB per region
+        G_BASE_0 : natural := 16#10000000#;
+        G_BASE_1 : natural := 16#20000000#;
+        G_BASE_2 : natural := 16#30000000#;
+        G_BASE_3 : natural := 16#40000000#;
+        G_READY_PCT : natural := 70; -- chance per clock that AR, AW and W ready are high
+        G_RD_LAT_MAX : natural := 3; -- extra clocks from the AR handshake to the first beat, 0..max
+        G_WR_LAT_MAX : natural := 3; -- extra clocks from the last W beat to B, 0..max
+        G_REORDER : boolean := true; -- out of order across IDs
+        G_ACCEPT : positive := 8; -- outstanding reads, and outstanding writes
+        G_RVALID_GAP_PCT : natural := 0; -- chance of an idle clock after each R beat
+        G_ERR_ADDR_LO : natural := 0; -- SLVERR window [lo, hi), empty when lo >= hi
+        G_ERR_ADDR_HI : natural := 0;
         G_FAIL_ON_VIOLATION : boolean := true;
-        G_SEED              : positive := 1
+        G_SEED : positive := 1
     );
     port (
-        i_clk, i_rst  : in  std_logic;
-        i_err_en      : in  boolean := false;              -- SLVERR in the window only while true
+        i_clk, i_rst : in std_logic;
+        i_err_en : in boolean := false; -- SLVERR in the window only while true
         -- AXI4 slave, read address
-        s_axi_arid    : in  std_logic_vector(G_ID_W-1 downto 0);
-        s_axi_araddr  : in  std_logic_vector(G_ADDR_W-1 downto 0);
-        s_axi_arlen   : in  std_logic_vector(7 downto 0);
-        s_axi_arsize  : in  std_logic_vector(2 downto 0);
-        s_axi_arburst : in  std_logic_vector(1 downto 0);
-        s_axi_arlock  : in  std_logic := '0';
-        s_axi_arcache : in  std_logic_vector(3 downto 0) := "0000";
-        s_axi_arprot  : in  std_logic_vector(2 downto 0) := "000";
-        s_axi_arqos   : in  std_logic_vector(3 downto 0) := "0000";
-        s_axi_arvalid : in  std_logic;
+        s_axi_arid : in std_logic_vector(G_ID_W-1 downto 0);
+        s_axi_araddr : in std_logic_vector(G_ADDR_W-1 downto 0);
+        s_axi_arlen : in std_logic_vector(7 downto 0);
+        s_axi_arsize : in std_logic_vector(2 downto 0);
+        s_axi_arburst : in std_logic_vector(1 downto 0);
+        s_axi_arlock : in std_logic := '0';
+        s_axi_arcache : in std_logic_vector(3 downto 0) := "0000";
+        s_axi_arprot : in std_logic_vector(2 downto 0) := "000";
+        s_axi_arqos : in std_logic_vector(3 downto 0) := "0000";
+        s_axi_arvalid : in std_logic;
         s_axi_arready : out std_logic;
         -- read data
-        s_axi_rid     : out std_logic_vector(G_ID_W-1 downto 0);
-        s_axi_rdata   : out std_logic_vector(G_DATA_W-1 downto 0);
-        s_axi_rresp   : out std_logic_vector(1 downto 0);
-        s_axi_rlast   : out std_logic;
-        s_axi_rvalid  : out std_logic;
-        s_axi_rready  : in  std_logic;
+        s_axi_rid : out std_logic_vector(G_ID_W-1 downto 0);
+        s_axi_rdata : out std_logic_vector(G_DATA_W-1 downto 0);
+        s_axi_rresp : out std_logic_vector(1 downto 0);
+        s_axi_rlast : out std_logic;
+        s_axi_rvalid : out std_logic;
+        s_axi_rready : in std_logic;
         -- write address
-        s_axi_awid    : in  std_logic_vector(G_ID_W-1 downto 0);
-        s_axi_awaddr  : in  std_logic_vector(G_ADDR_W-1 downto 0);
-        s_axi_awlen   : in  std_logic_vector(7 downto 0);
-        s_axi_awsize  : in  std_logic_vector(2 downto 0);
-        s_axi_awburst : in  std_logic_vector(1 downto 0);
-        s_axi_awlock  : in  std_logic := '0';
-        s_axi_awcache : in  std_logic_vector(3 downto 0) := "0000";
-        s_axi_awprot  : in  std_logic_vector(2 downto 0) := "000";
-        s_axi_awqos   : in  std_logic_vector(3 downto 0) := "0000";
-        s_axi_awvalid : in  std_logic;
+        s_axi_awid : in std_logic_vector(G_ID_W-1 downto 0);
+        s_axi_awaddr : in std_logic_vector(G_ADDR_W-1 downto 0);
+        s_axi_awlen : in std_logic_vector(7 downto 0);
+        s_axi_awsize : in std_logic_vector(2 downto 0);
+        s_axi_awburst : in std_logic_vector(1 downto 0);
+        s_axi_awlock : in std_logic := '0';
+        s_axi_awcache : in std_logic_vector(3 downto 0) := "0000";
+        s_axi_awprot : in std_logic_vector(2 downto 0) := "000";
+        s_axi_awqos : in std_logic_vector(3 downto 0) := "0000";
+        s_axi_awvalid : in std_logic;
         s_axi_awready : out std_logic;
         -- write data
-        s_axi_wdata   : in  std_logic_vector(G_DATA_W-1 downto 0);
-        s_axi_wstrb   : in  std_logic_vector(G_DATA_W/8-1 downto 0);
-        s_axi_wlast   : in  std_logic;
-        s_axi_wvalid  : in  std_logic;
-        s_axi_wready  : out std_logic;
+        s_axi_wdata : in std_logic_vector(G_DATA_W-1 downto 0);
+        s_axi_wstrb : in std_logic_vector(G_DATA_W/8-1 downto 0);
+        s_axi_wlast : in std_logic;
+        s_axi_wvalid : in std_logic;
+        s_axi_wready : out std_logic;
         -- write response
-        s_axi_bid     : out std_logic_vector(G_ID_W-1 downto 0);
-        s_axi_bresp   : out std_logic_vector(1 downto 0);
-        s_axi_bvalid  : out std_logic;
-        s_axi_bready  : in  std_logic
+        s_axi_bid : out std_logic_vector(G_ID_W-1 downto 0);
+        s_axi_bresp : out std_logic_vector(1 downto 0);
+        s_axi_bvalid : out std_logic;
+        s_axi_bready : in std_logic
     );
 end entity axi_mem_model;
 
 architecture sim of axi_mem_model is
     constant C_BYTES : positive := G_DATA_W / 8;
     constant C_OFF_W : natural := clog2(C_BYTES);
-    constant C_N_ID  : positive := 2 ** G_ID_W;
-    constant C_QD    : positive := G_ACCEPT + 1;      -- per-ID queue depth, outstanding is bounded by G_ACCEPT
-    constant C_WQ    : positive := 4096;              -- W beats that may wait for their AW
-    constant C_A_W   : positive := G_ID_W + G_ADDR_W + 8 + 3 + 2;
-    constant C_W_W   : positive := G_DATA_W + C_BYTES + 1;
+    constant C_N_ID : positive := 2 ** G_ID_W;
+    constant C_QD : positive := G_ACCEPT + 1; -- per-ID queue depth, outstanding is bounded by G_ACCEPT
+    constant C_WQ : positive := 4096; -- W beats that may wait for their AW
+    constant C_A_W : positive := G_ID_W + G_ADDR_W + 8 + 3 + 2;
+    constant C_W_W : positive := G_DATA_W + C_BYTES + 1;
 
     type rb_t is record
-        addr  : unsigned(31 downto 0);
-        len   : natural;
-        ready : natural;     -- first clock at which the first beat may be presented
-        seq   : natural;     -- global acceptance order
-        err   : boolean;     -- error injection was on at the handshake
+        addr : unsigned(31 downto 0);
+        len : natural;
+        ready : natural; -- first clock at which the first beat may be presented
+        seq : natural; -- global acceptance order
+        err : boolean; -- error injection was on at the handshake
     end record;
     type rq_t is array (0 to C_N_ID-1, 0 to C_QD-1) of rb_t;
     type bb_t is record
-        err   : boolean;
+        err : boolean;
         ready : natural;
-        seq   : natural;
+        seq : natural;
     end record;
     type bq_t is array (0 to C_N_ID-1, 0 to C_QD-1) of bb_t;
     type aw_t is record
-        id   : natural;
+        id : natural;
         addr : unsigned(31 downto 0);
-        len  : natural;
-        err  : boolean;
+        len : natural;
+        err : boolean;
     end record;
     type awq_t is array (0 to C_QD-1) of aw_t;
     type nat_arr_t is array (natural range <>) of natural;
@@ -136,15 +136,15 @@ architecture sim of axi_mem_model is
 
     signal s_arready : std_logic := '0';
     signal s_awready : std_logic := '0';
-    signal s_wready  : std_logic := '0';
-    signal s_rvalid  : std_logic := '0';
-    signal s_rid     : std_logic_vector(G_ID_W-1 downto 0) := (others => '0');
-    signal s_rdata   : std_logic_vector(G_DATA_W-1 downto 0) := (others => '0');
-    signal s_rresp   : std_logic_vector(1 downto 0) := "00";
-    signal s_rlast   : std_logic := '0';
-    signal s_bvalid  : std_logic := '0';
-    signal s_bid     : std_logic_vector(G_ID_W-1 downto 0) := (others => '0');
-    signal s_bresp   : std_logic_vector(1 downto 0) := "00";
+    signal s_wready : std_logic := '0';
+    signal s_rvalid : std_logic := '0';
+    signal s_rid : std_logic_vector(G_ID_W-1 downto 0) := (others => '0');
+    signal s_rdata : std_logic_vector(G_DATA_W-1 downto 0) := (others => '0');
+    signal s_rresp : std_logic_vector(1 downto 0) := "00";
+    signal s_rlast : std_logic := '0';
+    signal s_bvalid : std_logic := '0';
+    signal s_bid : std_logic_vector(G_ID_W-1 downto 0) := (others => '0');
+    signal s_bresp : std_logic_vector(1 downto 0) := "00";
 
     function in_region(a : unsigned(31 downto 0)) return boolean is
     begin
@@ -180,35 +180,35 @@ begin
         variable v_seed1 : positive := G_SEED;
         variable v_seed2 : positive := 977;
         variable v_cycle : natural := 0;
-        variable v_seq   : natural := 0;
-        variable v_hit   : boolean;
-        variable v_lat   : natural;
+        variable v_seq : natural := 0;
+        variable v_hit : boolean;
+        variable v_lat : natural;
         -- read side
-        variable v_rq       : rq_t;
-        variable v_rq_head  : nat_arr_t(0 to C_N_ID-1) := (others => 0);
-        variable v_rq_cnt   : nat_arr_t(0 to C_N_ID-1) := (others => 0);
+        variable v_rq : rq_t;
+        variable v_rq_head : nat_arr_t(0 to C_N_ID-1) := (others => 0);
+        variable v_rq_cnt : nat_arr_t(0 to C_N_ID-1) := (others => 0);
         variable v_rd_outst : natural := 0;
-        variable v_r_act    : boolean := false;      -- a burst is being returned
-        variable v_r_id     : natural := 0;
-        variable v_r_beat   : natural := 0;
-        variable v_r_err    : boolean := false;      -- the beat on the bus answers SLVERR
-        variable v_r_gap    : boolean := false;
+        variable v_r_act : boolean := false; -- a burst is being returned
+        variable v_r_id : natural := 0;
+        variable v_r_beat : natural := 0;
+        variable v_r_err : boolean := false; -- the beat on the bus answers SLVERR
+        variable v_r_gap : boolean := false;
         -- write side
-        variable v_awq      : awq_t;
+        variable v_awq : awq_t;
         variable v_awq_head : natural := 0;
-        variable v_awq_cnt  : natural := 0;
-        variable v_wd       : wd_arr_t;
-        variable v_ws       : ws_arr_t;
-        variable v_wl       : wl_arr_t;
-        variable v_wq_head  : natural := 0;
-        variable v_wq_cnt   : natural := 0;
-        variable v_w_beat   : natural := 0;          -- beats of the oldest AW burst already written
-        variable v_w_err    : boolean := false;
-        variable v_bq       : bq_t;
-        variable v_bq_head  : nat_arr_t(0 to C_N_ID-1) := (others => 0);
-        variable v_bq_cnt   : nat_arr_t(0 to C_N_ID-1) := (others => 0);
-        variable v_wr_outst : natural := 0;          -- AW accepted, B not yet taken
-        variable v_b_id     : natural := 0;
+        variable v_awq_cnt : natural := 0;
+        variable v_wd : wd_arr_t;
+        variable v_ws : ws_arr_t;
+        variable v_wl : wl_arr_t;
+        variable v_wq_head : natural := 0;
+        variable v_wq_cnt : natural := 0;
+        variable v_w_beat : natural := 0; -- beats of the oldest AW burst already written
+        variable v_w_err : boolean := false;
+        variable v_bq : bq_t;
+        variable v_bq_head : nat_arr_t(0 to C_N_ID-1) := (others => 0);
+        variable v_bq_cnt : nat_arr_t(0 to C_N_ID-1) := (others => 0);
+        variable v_wr_outst : natural := 0; -- AW accepted, B not yet taken
+        variable v_b_id : natural := 0;
         -- handshake stability
         variable v_ar_pend, v_aw_pend, v_w_pend : boolean := false;
         variable v_ar_last, v_aw_last, v_ar_now, v_aw_now : std_logic_vector(C_A_W-1 downto 0);
@@ -219,7 +219,7 @@ begin
         variable v_found, v_outside : boolean;
         variable v_addr : unsigned(31 downto 0);
         variable v_beat : std_logic_vector(G_DATA_W-1 downto 0);
-        variable v_aw   : aw_t;
+        variable v_aw : aw_t;
 
         procedure violation(v : violation_t; msg : string) is
         begin

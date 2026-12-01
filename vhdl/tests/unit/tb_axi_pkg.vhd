@@ -5,9 +5,9 @@
 -- checked (legal length, no 4 KB crossing, the bursts add up); the 40-beat example of docs/plans/axi-ddr-master.md
 -- section 9 is checked burst by burst
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/axi_pkg.vhd tests/unit/tb_axi_pkg.vhd
---   ghdl -e --std=08 --workdir=<dir> tb_axi_pkg
---   ghdl -r --std=08 --workdir=<dir> tb_axi_pkg
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/axi_pkg.vhd tests/unit/tb_axi_pkg.vhd
+-- ghdl -e --std=08 --workdir=<dir> tb_axi_pkg
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_pkg
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -23,11 +23,11 @@ architecture sim of tb_axi_pkg is
     type addr_list_t is array (natural range <>) of unsigned(31 downto 0);
 
     constant C_WIDTHS : nat_list_t := (64, 128);
-    constant C_BASES  : addr_list_t := (x"00000000", x"10000000", x"FFFFF000");
-    constant C_LEFT   : nat_list_t := (0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65,
+    constant C_BASES : addr_list_t := (x"00000000", x"10000000", x"FFFFF000");
+    constant C_LEFT : nat_list_t := (0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65,
                                        127, 128, 129, 255, 256, 257, 300);
-    constant C_MAXB   : nat_list_t := (1, 2, 16, 256);
-    constant C_STARTS : nat_list_t := (0, 8, 16, 2048, 4000, 4064, 4080, 4088);    -- byte offsets in a page
+    constant C_MAXB : nat_list_t := (1, 2, 16, 256);
+    constant C_STARTS : nat_list_t := (0, 8, 16, 2048, 4000, 4064, 4080, 4088); -- byte offsets in a page
     constant C_TOTALS : nat_list_t := (1, 2, 15, 16, 17, 40, 255, 256);
 begin
     process

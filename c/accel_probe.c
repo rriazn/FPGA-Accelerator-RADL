@@ -1,12 +1,12 @@
 /* Bring-up test of the conv accelerator: run it first on a new board setup, it needs no export files
  *
- *   accel_probe [--regs <addr> --mem <addr>:<size>]     without options it runs on the stand-in (accel_sim.c)
+ * accel_probe [--regs <addr> --mem <addr>:<size>] without options it runs on the stand-in (accel_sim.c)
  *
  * 1. STATUS must show not busy
  * 2. layer registers: write a pattern, read it back with the bit masks of the hardware, CTRL reads 0, unmapped reads 0
  * 3. the five small layers of the VHDL testbench (tiny_a .. tiny_e: lanes 1 and 16, padded channels, stride, 1x1)
- *    with random data against a reference conv, junk in the padding lanes of the input, the padding lanes and the
- *    bytes after the output must stay untouched
+ * with random data against a reference conv, junk in the padding lanes of the input, the padding lanes and the
+ * bytes after the output must stay untouched
  * exit code 1 if anything fails
  */
 #include <stdint.h>

@@ -9,5 +9,5 @@ create_clock -name aclk -period 10.000 [get_ports aclk]
 
 # boundary budget of the AXI ports towards the interconnect registers, an assumption, not a measured value
 # without it the paths from the ports into the design are not timed in an out of context run
-set_input_delay  -clock aclk 2.000 [get_ports -filter {DIRECTION == IN  && NAME != "aclk"}]
+set_input_delay -clock aclk 2.000 [get_ports -filter {DIRECTION == IN && NAME != "aclk"}]
 set_output_delay -clock aclk 2.000 [get_ports -filter {DIRECTION == OUT}]

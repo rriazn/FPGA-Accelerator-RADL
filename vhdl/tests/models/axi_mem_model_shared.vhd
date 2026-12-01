@@ -12,7 +12,7 @@ use ieee.numeric_std.all;
 use work.axi_mem_model_pkg.all;
 
 package axi_mem_model_shared is
-    shared variable axi_mem   : mem_pt;
+    shared variable axi_mem : mem_pt;
     shared variable axi_stats : stats_pt;
 
     -- backdoor, little endian: byte i of data (bits 8i+7..8i) is at addr + i, the AXI byte-lane order

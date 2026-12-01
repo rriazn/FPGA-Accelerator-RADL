@@ -2,8 +2,8 @@
 -- the memories are VHDL arrays loaded from build/export, the int32 results are compared with <layer>_acc.mem
 -- run from vhdl/ (GHDL, VHDL-2008), layer is stem, b1c1, b1c2, b2c1, b2c2, b2sc, b3c1, b3c2 or b3sc, frame is f000 or f016
 -- G_STALL is the chance in percent that i_ce drops in a cycle, a stall lasts 1 to G_MAX_STALL cycles (0 = never stall)
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1}.vhd tests/integration/tb_conv_core_v1.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_conv_core_v1 -gG_LAYER=stem -gG_FRAME=f000 -gG_STALL=30 -gG_MAX_STALL=8
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1}.vhd tests/integration/tb_conv_core_v1.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_conv_core_v1 -gG_LAYER=stem -gG_FRAME=f000 -gG_STALL=30 -gG_MAX_STALL=8
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -14,19 +14,19 @@ use work.camus_pkg.all;
 
 entity tb_conv_core_v1 is
     generic (
-        G_LAYER  : string := "stem";
-        G_FRAME  : string := "f000";
+        G_LAYER : string := "stem";
+        G_FRAME : string := "f000";
         G_EXPORT : string := "../build/export";
-        G_STALL  : natural := 0;
+        G_STALL : natural := 0;
         G_MAX_STALL : positive := 8
     );
 end entity tb_conv_core_v1;
 
 architecture sim of tb_conv_core_v1 is
-    constant C_PERIOD   : time := 5 ns;   -- 200 MHz
-    constant C_IN_BASE  : natural := 16#10000000#;
-    constant C_W_BASE   : natural := 16#20000000#;
-    constant C_B_BASE   : natural := 16#30000000#;
+    constant C_PERIOD : time := 5 ns; -- 200 MHz
+    constant C_IN_BASE : natural := 16#10000000#;
+    constant C_W_BASE : natural := 16#20000000#;
+    constant C_B_BASE : natural := 16#30000000#;
     constant C_OUT_BASE : natural := 16#40000000#;
     constant C_MEM_SIZE : natural := 65536;
 
@@ -36,7 +36,7 @@ architecture sim of tb_conv_core_v1 is
 
     function get_shape(name : string) return t_shape is
     begin
-        if    name = "stem" then return (16, 1, 112, 112, 3, 3, 2, 1, 1, 16);
+        if name = "stem" then return (16, 1, 112, 112, 3, 3, 2, 1, 1, 16);
         elsif name = "b1c1" then return (16, 16, 56, 56, 3, 3, 1, 1, 16, 16);
         elsif name = "b1c2" then return (16, 16, 56, 56, 3, 3, 1, 1, 16, 16);
         elsif name = "b2c1" then return (32, 16, 56, 56, 3, 3, 2, 1, 16, 16);
@@ -51,10 +51,10 @@ architecture sim of tb_conv_core_v1 is
     end function get_shape;
 
     constant C_SHAPE : t_shape := get_shape(G_LAYER);
-    constant C_OH    : natural := (C_SHAPE.h + 2 * C_SHAPE.pad - C_SHAPE.fy) / C_SHAPE.stride + 1;
-    constant C_OW    : natural := (C_SHAPE.w + 2 * C_SHAPE.pad - C_SHAPE.fx) / C_SHAPE.stride + 1;
+    constant C_OH : natural := (C_SHAPE.h + 2 * C_SHAPE.pad - C_SHAPE.fy) / C_SHAPE.stride + 1;
+    constant C_OW : natural := (C_SHAPE.w + 2 * C_SHAPE.pad - C_SHAPE.fx) / C_SHAPE.stride + 1;
     constant C_TERMS : natural := C_SHAPE.k * C_OH * C_OW * C_SHAPE.c * C_SHAPE.fy * C_SHAPE.fx;
-    constant C_OUTS  : natural := C_SHAPE.k * C_OH * C_OW;
+    constant C_OUTS : natural := C_SHAPE.k * C_OH * C_OW;
 
     signal s_clk, s_rst, s_start : std_logic := '0';
     signal s_ce : std_logic := '1';

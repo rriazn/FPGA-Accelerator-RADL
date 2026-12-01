@@ -4,9 +4,9 @@
  * the ARM side; with --regs and --mem it runs on the board (board_platform.h)
  * the run fails if any logit differs from test_logits.bin, like camus_naive
  *
- *   camus_accel <export_dir> [frames] [--regs <addr> --mem <addr>:<size>]
- *       frames = use only the first N test frames (default all)
- *       --regs = physical address of the AXI-Lite registers, --mem = reserved DDR range for the DMA buffers
+ * camus_accel <export_dir> [frames] [--regs <addr> --mem <addr>:<size>]
+ * frames = use only the first N test frames (default all)
+ * --regs = physical address of the AXI-Lite registers, --mem = reserved DDR range for the DMA buffers
  *
  * activations stay in the blocked layout [C/16][H][W][16] between the layers, which is correct because requant, ReLU
  * and the residual add are elementwise, only the global pool needs the index mapping; the raw frame is lanes = 1
@@ -44,8 +44,8 @@ typedef struct {
     dma_buf_t x, a, h, acc1, acc2;
 } work_t;
 
-static unsigned long g_calls;               /* accelerator calls so far */
-static unsigned long long g_cycles;         /* sum of the CYCLES register of those calls */
+static unsigned long g_calls; /* accelerator calls so far */
+static unsigned long long g_cycles; /* sum of the CYCLES register of those calls */
 
 static void die(const char *msg, const char *arg) {
     fprintf(stderr, "error: %s %s\n", msg, arg);

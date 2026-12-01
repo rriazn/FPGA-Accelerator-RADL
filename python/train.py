@@ -5,11 +5,11 @@ import tensorflow as tf
 from data import BN_EPS, BUILD, DATA, SIZE
 
 EPOCHS, BATCH, LR = 40, 32, 1e-3
-JITTER = 6  # augmentation: random translation of up to +-JITTER px
+JITTER = 6 # augmentation: random translation of up to +-JITTER px
 
 
 def conv_bn(x, k, c_out, stride, name, training, relu=True):
-    pad = (k - 1) // 2  # symmetric, as the accelerator pads; tf 'same' pads stride 2 asymmetrically
+    pad = (k - 1) // 2 # symmetric, as the accelerator pads; tf 'same' pads stride 2 asymmetrically
     if pad:
         x = tf.pad(x, [[0, 0], [pad, pad], [pad, pad], [0, 0]])
     x = tf.layers.conv2d(x, c_out, k, stride, 'valid', use_bias=False, name=name + '_conv',

@@ -1,5 +1,8 @@
 -- Author: Roman Riazanov
--- conv_accel_top: v1 accelerator IP, axi_lite_regs + conv_engine_v1 + axi_ddr_master (task 2.3)
+-- conv_accel_top: accelerator IP, axi_lite_regs + conv_engine_v1 or v2 + axi_ddr_master (task 2.3)
+-- G_ENGINE = 1: v1, weights and bias are read from DDR, VERSION reads 0
+-- G_ENGINE = 2: v2, weights and bias sit in on-chip ROMs (weight_rom, init from G_W_INIT and G_B_INIT at synthesis),
+-- W_BASE and B_BASE are ROM byte offsets, VERSION reads 2; the ROM generics are ignored for v1
 -- s_axi_*: AXI4-Lite slave from the PS (layer registers, start, status), m_axi_*: AXI4 master to a PS HP port
 -- aclk/aresetn are the AXI names, the active-low reset is inverted once here for the internal modules
 -- the soft reset pulse of axi_lite_regs is not wired: the masters have no drain logic yet (technical debt TD-3 in
@@ -13,73 +16,78 @@ use work.camus_pkg.all;
 
 entity conv_accel_top is
     generic (
-        G_LITE_ADDR_W : natural := 8;      -- byte address bits of the register space, at least 7
-        G_ID_W        : positive := 2;     -- AXI ID bits of the master port
-        G_FIFO_DEPTH  : natural := 8       -- result fifo of the engine
+        G_LITE_ADDR_W : natural := 8; -- byte address bits of the register space, at least 7
+        G_ID_W : positive := 2; -- AXI ID bits of the master port
+        G_FIFO_DEPTH : natural := 8; -- result fifo of the engine
+        G_ENGINE : natural range 1 to 2 := 1; -- 1 = weights in DDR, 2 = weights in ROM
+        G_W_INIT : string := ""; -- v2: path of w_rom.mem
+        G_B_INIT : string := ""; -- v2: path of b_rom.mem
+        G_W_BYTES : positive := 1; -- v2: W_ROM_BYTES
+        G_B_WORDS : positive := 1 -- v2: B_ROM_WORDS
     );
     port (
-        aclk    : in std_logic;
+        aclk : in std_logic;
         aresetn : in std_logic;
         -- AXI4-Lite slave, control from the ARM
-        s_axi_awaddr  : in  std_logic_vector(G_LITE_ADDR_W-1 downto 0);
-        s_axi_awvalid : in  std_logic;
+        s_axi_awaddr : in std_logic_vector(G_LITE_ADDR_W-1 downto 0);
+        s_axi_awvalid : in std_logic;
         s_axi_awready : out std_logic;
-        s_axi_wdata   : in  std_logic_vector(31 downto 0);
-        s_axi_wstrb   : in  std_logic_vector(3 downto 0);
-        s_axi_wvalid  : in  std_logic;
-        s_axi_wready  : out std_logic;
-        s_axi_bresp   : out std_logic_vector(1 downto 0);
-        s_axi_bvalid  : out std_logic;
-        s_axi_bready  : in  std_logic;
-        s_axi_araddr  : in  std_logic_vector(G_LITE_ADDR_W-1 downto 0);
-        s_axi_arvalid : in  std_logic;
+        s_axi_wdata : in std_logic_vector(31 downto 0);
+        s_axi_wstrb : in std_logic_vector(3 downto 0);
+        s_axi_wvalid : in std_logic;
+        s_axi_wready : out std_logic;
+        s_axi_bresp : out std_logic_vector(1 downto 0);
+        s_axi_bvalid : out std_logic;
+        s_axi_bready : in std_logic;
+        s_axi_araddr : in std_logic_vector(G_LITE_ADDR_W-1 downto 0);
+        s_axi_arvalid : in std_logic;
         s_axi_arready : out std_logic;
-        s_axi_rdata   : out std_logic_vector(31 downto 0);
-        s_axi_rresp   : out std_logic_vector(1 downto 0);
-        s_axi_rvalid  : out std_logic;
-        s_axi_rready  : in  std_logic;
+        s_axi_rdata : out std_logic_vector(31 downto 0);
+        s_axi_rresp : out std_logic_vector(1 downto 0);
+        s_axi_rvalid : out std_logic;
+        s_axi_rready : in std_logic;
         -- AXI4 master, read address
-        m_axi_arid    : out std_logic_vector(G_ID_W-1 downto 0);
-        m_axi_araddr  : out std_logic_vector(AXI_ADDR_W-1 downto 0);
-        m_axi_arlen   : out std_logic_vector(7 downto 0);
-        m_axi_arsize  : out std_logic_vector(2 downto 0);
+        m_axi_arid : out std_logic_vector(G_ID_W-1 downto 0);
+        m_axi_araddr : out std_logic_vector(AXI_ADDR_W-1 downto 0);
+        m_axi_arlen : out std_logic_vector(7 downto 0);
+        m_axi_arsize : out std_logic_vector(2 downto 0);
         m_axi_arburst : out std_logic_vector(1 downto 0);
-        m_axi_arlock  : out std_logic;
+        m_axi_arlock : out std_logic;
         m_axi_arcache : out std_logic_vector(3 downto 0);
-        m_axi_arprot  : out std_logic_vector(2 downto 0);
-        m_axi_arqos   : out std_logic_vector(3 downto 0);
+        m_axi_arprot : out std_logic_vector(2 downto 0);
+        m_axi_arqos : out std_logic_vector(3 downto 0);
         m_axi_arvalid : out std_logic;
-        m_axi_arready : in  std_logic;
+        m_axi_arready : in std_logic;
         -- read data
-        m_axi_rid     : in  std_logic_vector(G_ID_W-1 downto 0);
-        m_axi_rdata   : in  std_logic_vector(AXI_DATA_W-1 downto 0);
-        m_axi_rresp   : in  std_logic_vector(1 downto 0);
-        m_axi_rlast   : in  std_logic;
-        m_axi_rvalid  : in  std_logic;
-        m_axi_rready  : out std_logic;
+        m_axi_rid : in std_logic_vector(G_ID_W-1 downto 0);
+        m_axi_rdata : in std_logic_vector(AXI_DATA_W-1 downto 0);
+        m_axi_rresp : in std_logic_vector(1 downto 0);
+        m_axi_rlast : in std_logic;
+        m_axi_rvalid : in std_logic;
+        m_axi_rready : out std_logic;
         -- write address
-        m_axi_awid    : out std_logic_vector(G_ID_W-1 downto 0);
-        m_axi_awaddr  : out std_logic_vector(AXI_ADDR_W-1 downto 0);
-        m_axi_awlen   : out std_logic_vector(7 downto 0);
-        m_axi_awsize  : out std_logic_vector(2 downto 0);
+        m_axi_awid : out std_logic_vector(G_ID_W-1 downto 0);
+        m_axi_awaddr : out std_logic_vector(AXI_ADDR_W-1 downto 0);
+        m_axi_awlen : out std_logic_vector(7 downto 0);
+        m_axi_awsize : out std_logic_vector(2 downto 0);
         m_axi_awburst : out std_logic_vector(1 downto 0);
-        m_axi_awlock  : out std_logic;
+        m_axi_awlock : out std_logic;
         m_axi_awcache : out std_logic_vector(3 downto 0);
-        m_axi_awprot  : out std_logic_vector(2 downto 0);
-        m_axi_awqos   : out std_logic_vector(3 downto 0);
+        m_axi_awprot : out std_logic_vector(2 downto 0);
+        m_axi_awqos : out std_logic_vector(3 downto 0);
         m_axi_awvalid : out std_logic;
-        m_axi_awready : in  std_logic;
+        m_axi_awready : in std_logic;
         -- write data
-        m_axi_wdata   : out std_logic_vector(AXI_DATA_W-1 downto 0);
-        m_axi_wstrb   : out std_logic_vector(AXI_DATA_W/8-1 downto 0);
-        m_axi_wlast   : out std_logic;
-        m_axi_wvalid  : out std_logic;
-        m_axi_wready  : in  std_logic;
+        m_axi_wdata : out std_logic_vector(AXI_DATA_W-1 downto 0);
+        m_axi_wstrb : out std_logic_vector(AXI_DATA_W/8-1 downto 0);
+        m_axi_wlast : out std_logic;
+        m_axi_wvalid : out std_logic;
+        m_axi_wready : in std_logic;
         -- write response
-        m_axi_bid     : in  std_logic_vector(G_ID_W-1 downto 0);
-        m_axi_bresp   : in  std_logic_vector(1 downto 0);
-        m_axi_bvalid  : in  std_logic;
-        m_axi_bready  : out std_logic
+        m_axi_bid : in std_logic_vector(G_ID_W-1 downto 0);
+        m_axi_bresp : in std_logic_vector(1 downto 0);
+        m_axi_bvalid : in std_logic;
+        m_axi_bready : out std_logic
     );
 end entity conv_accel_top;
 
@@ -107,7 +115,7 @@ begin
     s_rst <= not aresetn;
 
     u_regs : entity work.axi_lite_regs
-        generic map (G_ADDR_W => G_LITE_ADDR_W)
+        generic map (G_ADDR_W => G_LITE_ADDR_W, G_VERSION => 2 * (G_ENGINE - 1))
         port map (
             i_clk => aclk, i_rst => s_rst,
             s_axi_awaddr => s_axi_awaddr, s_axi_awvalid => s_axi_awvalid, s_axi_awready => s_axi_awready,
@@ -121,27 +129,50 @@ begin
             i_busy => s_busy, i_done => s_done, i_error => s_error, i_cycles => s_cycles
         );
 
-    u_engine : entity work.conv_engine_v1
-        generic map (G_FIFO_DEPTH => G_FIFO_DEPTH)
-        port map (
-            i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
-            o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
-            o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
-            o_rd_cmd_len => s_rd_cmd_len,
-            i_rd_rsp_valid => s_rd_rsp_valid, o_rd_rsp_ready => s_rd_rsp_ready, i_rd_rsp_data => s_rd_rsp_data,
-            i_rd_rsp_last => s_rd_rsp_last, i_rd_rsp_error => s_rd_rsp_error,
-            o_wr_cmd_valid => s_wr_cmd_valid, i_wr_cmd_ready => s_wr_cmd_ready, o_wr_cmd_addr => s_wr_cmd_addr,
-            o_wr_cmd_len => s_wr_cmd_len,
-            o_wr_data_valid => s_wr_data_valid, i_wr_data_ready => s_wr_data_ready, o_wr_data => s_wr_data,
-            o_wr_strb => s_wr_strb, o_wr_last => s_wr_last,
-            i_wr_done => s_wr_done, i_wr_error => s_wr_error
-        );
+    gen_v1 : if G_ENGINE = 1 generate
+        u_engine : entity work.conv_engine_v1
+            generic map (G_FIFO_DEPTH => G_FIFO_DEPTH)
+            port map (
+                i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
+                o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
+                o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
+                o_rd_cmd_len => s_rd_cmd_len,
+                i_rd_rsp_valid => s_rd_rsp_valid, o_rd_rsp_ready => s_rd_rsp_ready, i_rd_rsp_data => s_rd_rsp_data,
+                i_rd_rsp_last => s_rd_rsp_last, i_rd_rsp_error => s_rd_rsp_error,
+                o_wr_cmd_valid => s_wr_cmd_valid, i_wr_cmd_ready => s_wr_cmd_ready, o_wr_cmd_addr => s_wr_cmd_addr,
+                o_wr_cmd_len => s_wr_cmd_len,
+                o_wr_data_valid => s_wr_data_valid, i_wr_data_ready => s_wr_data_ready, o_wr_data => s_wr_data,
+                o_wr_strb => s_wr_strb, o_wr_last => s_wr_last,
+                i_wr_done => s_wr_done, i_wr_error => s_wr_error
+            );
+    end generate gen_v1;
+
+    gen_v2 : if G_ENGINE = 2 generate
+        u_engine : entity work.conv_engine_v2
+            generic map (
+                G_FIFO_DEPTH => G_FIFO_DEPTH,
+                G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS
+            )
+            port map (
+                i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
+                o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
+                o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
+                o_rd_cmd_len => s_rd_cmd_len,
+                i_rd_rsp_valid => s_rd_rsp_valid, o_rd_rsp_ready => s_rd_rsp_ready, i_rd_rsp_data => s_rd_rsp_data,
+                i_rd_rsp_last => s_rd_rsp_last, i_rd_rsp_error => s_rd_rsp_error,
+                o_wr_cmd_valid => s_wr_cmd_valid, i_wr_cmd_ready => s_wr_cmd_ready, o_wr_cmd_addr => s_wr_cmd_addr,
+                o_wr_cmd_len => s_wr_cmd_len,
+                o_wr_data_valid => s_wr_data_valid, i_wr_data_ready => s_wr_data_ready, o_wr_data => s_wr_data,
+                o_wr_strb => s_wr_strb, o_wr_last => s_wr_last,
+                i_wr_done => s_wr_done, i_wr_error => s_wr_error
+            );
+    end generate gen_v2;
 
     -- the engine has one read stream, element 0 of the per-stream vectors
     u_link : entity work.axi_ddr_master
         generic map (
-            G_N_RD   => 1,
-            G_ID_W   => G_ID_W,
+            G_N_RD => 1,
+            G_ID_W => G_ID_W,
             G_DATA_W => AXI_DATA_W
         )
         port map (

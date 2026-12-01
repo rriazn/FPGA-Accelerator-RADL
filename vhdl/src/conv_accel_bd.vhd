@@ -5,79 +5,90 @@
 -- the widths below are those of BOARD = ULTRA96 (128 bit data, 32 bit address, 2 bit ID, 8 bit register address)
 -- for the ZedBoard (64 bit) change m_axi_rdata, m_axi_wdata to 63 downto 0 and m_axi_wstrb to 7 downto 0
 -- if the widths do not match BOARD in camus_pkg the instance below fails at elaboration, it never mismatches silently
+-- the engine is v2 (weights and bias in ROM): the ROM sizes come from the generated quant_pkg (build/export/quant_pkg.vhd)
+-- and w_rom.mem and b_rom.mem must be found by the synthesis tool; for the DDR version G_ENGINE => 1 and drop the others
 library ieee;
 use ieee.std_logic_1164.all;
 
+use work.quant_pkg.all;
+
 entity conv_accel_bd is
     port (
-        aclk    : in std_logic;
+        aclk : in std_logic;
         aresetn : in std_logic;
         -- AXI4-Lite slave, control from the ARM
-        s_axi_awaddr  : in  std_logic_vector(7 downto 0);
-        s_axi_awvalid : in  std_logic;
+        s_axi_awaddr : in std_logic_vector(7 downto 0);
+        s_axi_awvalid : in std_logic;
         s_axi_awready : out std_logic;
-        s_axi_wdata   : in  std_logic_vector(31 downto 0);
-        s_axi_wstrb   : in  std_logic_vector(3 downto 0);
-        s_axi_wvalid  : in  std_logic;
-        s_axi_wready  : out std_logic;
-        s_axi_bresp   : out std_logic_vector(1 downto 0);
-        s_axi_bvalid  : out std_logic;
-        s_axi_bready  : in  std_logic;
-        s_axi_araddr  : in  std_logic_vector(7 downto 0);
-        s_axi_arvalid : in  std_logic;
+        s_axi_wdata : in std_logic_vector(31 downto 0);
+        s_axi_wstrb : in std_logic_vector(3 downto 0);
+        s_axi_wvalid : in std_logic;
+        s_axi_wready : out std_logic;
+        s_axi_bresp : out std_logic_vector(1 downto 0);
+        s_axi_bvalid : out std_logic;
+        s_axi_bready : in std_logic;
+        s_axi_araddr : in std_logic_vector(7 downto 0);
+        s_axi_arvalid : in std_logic;
         s_axi_arready : out std_logic;
-        s_axi_rdata   : out std_logic_vector(31 downto 0);
-        s_axi_rresp   : out std_logic_vector(1 downto 0);
-        s_axi_rvalid  : out std_logic;
-        s_axi_rready  : in  std_logic;
+        s_axi_rdata : out std_logic_vector(31 downto 0);
+        s_axi_rresp : out std_logic_vector(1 downto 0);
+        s_axi_rvalid : out std_logic;
+        s_axi_rready : in std_logic;
         -- AXI4 master, read address
-        m_axi_arid    : out std_logic_vector(1 downto 0);
-        m_axi_araddr  : out std_logic_vector(31 downto 0);
-        m_axi_arlen   : out std_logic_vector(7 downto 0);
-        m_axi_arsize  : out std_logic_vector(2 downto 0);
+        m_axi_arid : out std_logic_vector(1 downto 0);
+        m_axi_araddr : out std_logic_vector(31 downto 0);
+        m_axi_arlen : out std_logic_vector(7 downto 0);
+        m_axi_arsize : out std_logic_vector(2 downto 0);
         m_axi_arburst : out std_logic_vector(1 downto 0);
-        m_axi_arlock  : out std_logic;
+        m_axi_arlock : out std_logic;
         m_axi_arcache : out std_logic_vector(3 downto 0);
-        m_axi_arprot  : out std_logic_vector(2 downto 0);
-        m_axi_arqos   : out std_logic_vector(3 downto 0);
+        m_axi_arprot : out std_logic_vector(2 downto 0);
+        m_axi_arqos : out std_logic_vector(3 downto 0);
         m_axi_arvalid : out std_logic;
-        m_axi_arready : in  std_logic;
+        m_axi_arready : in std_logic;
         -- read data
-        m_axi_rid     : in  std_logic_vector(1 downto 0);
-        m_axi_rdata   : in  std_logic_vector(127 downto 0);
-        m_axi_rresp   : in  std_logic_vector(1 downto 0);
-        m_axi_rlast   : in  std_logic;
-        m_axi_rvalid  : in  std_logic;
-        m_axi_rready  : out std_logic;
+        m_axi_rid : in std_logic_vector(1 downto 0);
+        m_axi_rdata : in std_logic_vector(127 downto 0);
+        m_axi_rresp : in std_logic_vector(1 downto 0);
+        m_axi_rlast : in std_logic;
+        m_axi_rvalid : in std_logic;
+        m_axi_rready : out std_logic;
         -- write address
-        m_axi_awid    : out std_logic_vector(1 downto 0);
-        m_axi_awaddr  : out std_logic_vector(31 downto 0);
-        m_axi_awlen   : out std_logic_vector(7 downto 0);
-        m_axi_awsize  : out std_logic_vector(2 downto 0);
+        m_axi_awid : out std_logic_vector(1 downto 0);
+        m_axi_awaddr : out std_logic_vector(31 downto 0);
+        m_axi_awlen : out std_logic_vector(7 downto 0);
+        m_axi_awsize : out std_logic_vector(2 downto 0);
         m_axi_awburst : out std_logic_vector(1 downto 0);
-        m_axi_awlock  : out std_logic;
+        m_axi_awlock : out std_logic;
         m_axi_awcache : out std_logic_vector(3 downto 0);
-        m_axi_awprot  : out std_logic_vector(2 downto 0);
-        m_axi_awqos   : out std_logic_vector(3 downto 0);
+        m_axi_awprot : out std_logic_vector(2 downto 0);
+        m_axi_awqos : out std_logic_vector(3 downto 0);
         m_axi_awvalid : out std_logic;
-        m_axi_awready : in  std_logic;
+        m_axi_awready : in std_logic;
         -- write data
-        m_axi_wdata   : out std_logic_vector(127 downto 0);
-        m_axi_wstrb   : out std_logic_vector(15 downto 0);
-        m_axi_wlast   : out std_logic;
-        m_axi_wvalid  : out std_logic;
-        m_axi_wready  : in  std_logic;
+        m_axi_wdata : out std_logic_vector(127 downto 0);
+        m_axi_wstrb : out std_logic_vector(15 downto 0);
+        m_axi_wlast : out std_logic;
+        m_axi_wvalid : out std_logic;
+        m_axi_wready : in std_logic;
         -- write response
-        m_axi_bid     : in  std_logic_vector(1 downto 0);
-        m_axi_bresp   : in  std_logic_vector(1 downto 0);
-        m_axi_bvalid  : in  std_logic;
-        m_axi_bready  : out std_logic
+        m_axi_bid : in std_logic_vector(1 downto 0);
+        m_axi_bresp : in std_logic_vector(1 downto 0);
+        m_axi_bvalid : in std_logic;
+        m_axi_bready : out std_logic
     );
 end entity conv_accel_bd;
 
 architecture rtl of conv_accel_bd is
 begin
     u_top : entity work.conv_accel_top
+        generic map (
+            G_ENGINE => 2,
+            G_W_INIT => "w_rom.mem",
+            G_B_INIT => "b_rom.mem",
+            G_W_BYTES => W_ROM_BYTES,
+            G_B_WORDS => B_ROM_WORDS
+        )
         port map (
             aclk => aclk, aresetn => aresetn,
             s_axi_awaddr => s_axi_awaddr, s_axi_awvalid => s_axi_awvalid, s_axi_awready => s_axi_awready,

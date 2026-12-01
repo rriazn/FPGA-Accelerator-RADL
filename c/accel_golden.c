@@ -1,8 +1,8 @@
 /* Runs one conv layer of ResNet-8 on the accelerator and compares the int32 accumulators with the golden vectors
  *
- *   accel_golden <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size>]
- *       layer = stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc, frame = golden frame directory (default f000)
- *       without options it runs on the stand-in (accel_sim.c), which also checks the golden files against the layouts
+ * accel_golden <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size>]
+ * layer = stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc, frame = golden frame directory (default f000)
+ * without options it runs on the stand-in (accel_sim.c), which also checks the golden files against the layouts
  *
  * reads <export_dir>/layers.txt, <layer>_w.mem, <layer>_b.mem and <export_dir>/golden/<frame>/<layer>_in.mem and
  * <layer>_acc.mem, the same files the VHDL testbenches use (hardware layout: input blocked with 16 lanes, lanes = 1 for the stem)
@@ -19,7 +19,7 @@
 
 typedef struct {
     const char *name;
-    int h;        /* input height and width */
+    int h; /* input height and width */
     int in_lanes; /* 1 for the raw frame, 16 for the feature maps */
 } geom_t;
 

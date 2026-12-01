@@ -2,8 +2,8 @@
 -- directed cases (reset values, masks, clamps, byte strobes, start, busy lock, flags, soft reset, unmapped offsets),
 -- AXI handshake delays, a random read and write sweep against a model, and a protocol monitor on all channels
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/interface/axi_lite_regs.vhd tests/unit/interface/tb_axi_lite_regs.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_axi_lite_regs
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/interface/axi_lite_regs.vhd tests/unit/interface/tb_axi_lite_regs.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_lite_regs
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -13,66 +13,68 @@ use work.camus_pkg.all;
 
 entity tb_axi_lite_regs is
     generic (
-        G_RANDOM : natural := 3000
+        G_RANDOM : natural := 3000;
+        G_VERSION : natural range 0 to 255 := 0 -- value the VERSION register at 44 must read
     );
 end entity tb_axi_lite_regs;
 
 architecture sim of tb_axi_lite_regs is
-    constant C_PERIOD : time := 5 ns;   -- 200 MHz
+    constant C_PERIOD : time := 5 ns; -- 200 MHz
     constant C_ADDR_W : natural := 8;
 
     -- byte offsets, written out again here on purpose so the testbench does not share them with the design
-    constant A_CTRL      : natural := 16#00#;
-    constant A_STATUS    : natural := 16#04#;
-    constant A_C         : natural := 16#08#;
-    constant A_K         : natural := 16#0C#;
-    constant A_H         : natural := 16#10#;
-    constant A_W         : natural := 16#14#;
-    constant A_FY        : natural := 16#18#;
-    constant A_FX        : natural := 16#1C#;
-    constant A_STRIDE    : natural := 16#20#;
-    constant A_PAD       : natural := 16#24#;
-    constant A_IN_LANES  : natural := 16#28#;
+    constant A_CTRL : natural := 16#00#;
+    constant A_STATUS : natural := 16#04#;
+    constant A_C : natural := 16#08#;
+    constant A_K : natural := 16#0C#;
+    constant A_H : natural := 16#10#;
+    constant A_W : natural := 16#14#;
+    constant A_FY : natural := 16#18#;
+    constant A_FX : natural := 16#1C#;
+    constant A_STRIDE : natural := 16#20#;
+    constant A_PAD : natural := 16#24#;
+    constant A_IN_LANES : natural := 16#28#;
     constant A_OUT_LANES : natural := 16#2C#;
-    constant A_IN_BASE   : natural := 16#30#;
-    constant A_W_BASE    : natural := 16#34#;
-    constant A_B_BASE    : natural := 16#38#;
-    constant A_OUT_BASE  : natural := 16#3C#;
-    constant A_CYCLES    : natural := 16#40#;
+    constant A_IN_BASE : natural := 16#30#;
+    constant A_W_BASE : natural := 16#34#;
+    constant A_B_BASE : natural := 16#38#;
+    constant A_OUT_BASE : natural := 16#3C#;
+    constant A_CYCLES : natural := 16#40#;
+    constant A_VERSION : natural := 16#44#;
 
     signal s_clk : std_logic := '0';
     signal s_rst : std_logic := '1';
 
-    signal s_awaddr  : std_logic_vector(C_ADDR_W-1 downto 0) := (others => '0');
+    signal s_awaddr : std_logic_vector(C_ADDR_W-1 downto 0) := (others => '0');
     signal s_awvalid : std_logic := '0';
     signal s_awready : std_logic;
-    signal s_wdata   : std_logic_vector(31 downto 0) := (others => '0');
-    signal s_wstrb   : std_logic_vector(3 downto 0) := (others => '0');
-    signal s_wvalid  : std_logic := '0';
-    signal s_wready  : std_logic;
-    signal s_bresp   : std_logic_vector(1 downto 0);
-    signal s_bvalid  : std_logic;
-    signal s_bready  : std_logic := '0';
-    signal s_araddr  : std_logic_vector(C_ADDR_W-1 downto 0) := (others => '0');
+    signal s_wdata : std_logic_vector(31 downto 0) := (others => '0');
+    signal s_wstrb : std_logic_vector(3 downto 0) := (others => '0');
+    signal s_wvalid : std_logic := '0';
+    signal s_wready : std_logic;
+    signal s_bresp : std_logic_vector(1 downto 0);
+    signal s_bvalid : std_logic;
+    signal s_bready : std_logic := '0';
+    signal s_araddr : std_logic_vector(C_ADDR_W-1 downto 0) := (others => '0');
     signal s_arvalid : std_logic := '0';
     signal s_arready : std_logic;
-    signal s_rdata   : std_logic_vector(31 downto 0);
-    signal s_rresp   : std_logic_vector(1 downto 0);
-    signal s_rvalid  : std_logic;
-    signal s_rready  : std_logic := '0';
+    signal s_rdata : std_logic_vector(31 downto 0);
+    signal s_rresp : std_logic_vector(1 downto 0);
+    signal s_rvalid : std_logic;
+    signal s_rready : std_logic := '0';
 
-    signal s_cfg      : layer_cfg_t;
-    signal s_start    : std_logic;
+    signal s_cfg : layer_cfg_t;
+    signal s_start : std_logic;
     signal s_soft_rst : std_logic;
-    signal s_busy     : std_logic := '0';
-    signal s_done     : std_logic := '0';
-    signal s_error    : std_logic := '0';
-    signal s_cycles   : unsigned(31 downto 0) := x"00001234";
+    signal s_busy : std_logic := '0';
+    signal s_done : std_logic := '0';
+    signal s_error : std_logic := '0';
+    signal s_cycles : unsigned(31 downto 0) := x"00001234";
 
     signal s_start_cnt : natural := 0;
-    signal s_soft_cnt  : natural := 0;
+    signal s_soft_cnt : natural := 0;
     signal s_stim_done : boolean := false;
-    signal s_finished  : boolean := false;
+    signal s_finished : boolean := false;
 
     type regs_t is array (0 to 16) of std_logic_vector(31 downto 0);
 
@@ -111,7 +113,7 @@ begin
     end process clk_gen;
 
     dut : entity work.axi_lite_regs
-        generic map (G_ADDR_W => C_ADDR_W)
+        generic map (G_ADDR_W => C_ADDR_W, G_VERSION => G_VERSION)
         port map (
             i_clk => s_clk, i_rst => s_rst,
             s_axi_awaddr => s_awaddr, s_axi_awvalid => s_awvalid, s_axi_awready => s_awready,
@@ -328,6 +330,7 @@ begin
         expect(A_CTRL, 0, "CTRL reads 0");
         expect(A_STATUS, 0, "STATUS after reset");
         expect(A_CYCLES, 16#1234#, "CYCLES");
+        expect(A_VERSION, G_VERSION, "VERSION after reset");
         s_cycles <= x"FFFFFFFF";
         idle(1);
         expect(A_CYCLES, x"FFFFFFFF", "CYCLES full width");
@@ -437,13 +440,15 @@ begin
         -- read only and unmapped offsets
         wr(A_STATUS, x"FFFFFFFF");
         wr(A_CYCLES, x"FFFFFFFF");
-        wr(16#44#, x"FFFFFFFF");
+        wr(A_VERSION, x"FFFFFFFF");
+        wr(16#48#, x"FFFFFFFF");
         wr(16#7C#, x"FFFFFFFF");
         wr(16#80#, x"FFFFFFFF");
         wr(16#FC#, x"FFFFFFFF");
         expect(A_STATUS, 0, "STATUS ignores writes");
         expect(A_CYCLES, 16#1234#, "CYCLES ignores writes");
-        expect(16#44#, 0, "reserved 44");
+        expect(A_VERSION, G_VERSION, "VERSION is read only");
+        expect(16#48#, 0, "reserved 48");
         expect(16#7C#, 0, "reserved 7C");
         expect(16#80#, 0, "reserved 80");
         expect(16#FC#, 0, "reserved FC");

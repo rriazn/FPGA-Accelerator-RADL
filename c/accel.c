@@ -4,7 +4,7 @@
 #include "accel.h"
 #include "accel_regs.h"
 
-#define TIMEOUT_MS 60000.0   /* v1 needs seconds per frame, this is per layer */
+#define TIMEOUT_MS 60000.0 /* v1 needs seconds per frame, this is per layer */
 
 static double now_ms(void) {
     struct timespec ts;

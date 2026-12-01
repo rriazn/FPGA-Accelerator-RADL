@@ -79,7 +79,7 @@ tar xzf board.tar.gz```
 2. Then on the PC, bring the profile up. Do this after every `ifconfig` or power cycle, because the profile drops when the link goes down:
 ```bash
 sudo nmcli connection up zedboard
-ip -br addr show enp7s0     # must show 192.168.1.1/24
+ip -br addr show enp7s0 # must show 192.168.1.1/24
 ```
 3. On the board, test the link before using `wget`, because a stuck `wget` cannot be interrupted:
 ```sh
@@ -119,7 +119,7 @@ Print anything you want to keep first: `/tmp` is erased at power off, including 
 
 On the board:
 ```sh
-mount | grep mmcblk     # if this lists anything, run umount on its mount point, e.g. umount /mnt
+mount | grep mmcblk # if this lists anything, run umount on its mount point, e.g. umount /mnt
 sync
 ```
 - Do not use `exit` or `poweroff`. This shell is the system's init process: exiting it crashes the kernel, and `poweroff` may not work without a normal init

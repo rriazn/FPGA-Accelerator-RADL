@@ -4,17 +4,22 @@
 
 #include "accel_regs.h"
 #include "accel_sim.h"
+#include "rom_map.h"
 
-#define ARENA_PHYS 0x10000000u   /* fake physical address of the arena */
-#define LATENCY_POLLS 3          /* STATUS reads that show busy after a start */
+#define ARENA_PHYS 0x10000000u /* fake physical address of the arena */
+#define LATENCY_POLLS 3 /* STATUS reads that show busy after a start */
 #define N_REGS 17
+#define REG_VERSION 17 /* word index of VERSION, not stored */
 
 struct sim {
     uint8_t *mem;
     size_t size, used;
-    uint32_t regs[N_REGS];       /* word index = byte offset / 4, CTRL and STATUS are not stored */
+    uint32_t regs[N_REGS]; /* word index = byte offset / 4, CTRL and STATUS are not stored */
     int busy, done, error, polls_left;
     uint32_t cycles;
+    int8_t *rom_w; /* VERSION 2: the weight and bias ROM images, NULL for VERSION 0 */
+    int32_t *rom_b;
+    size_t n_rom_w, n_rom_b;
     unsigned long layers;
     unsigned long long macs;
 };
@@ -54,16 +59,34 @@ static void run_layer(sim_t *s) {
     size_t n_in = (size_t)((c + inl - 1) / inl) * h * w * inl;
     size_t n_out = (size_t)((k + outl - 1) / outl) * oh * ow * outl;
     const int8_t *x = (const int8_t *)map(s, r[12], n_in);
-    const int8_t *wt = (const int8_t *)map(s, r[13], (size_t)k * c * fy * fx);
-    const uint8_t *bias = map(s, r[14], 4 * (size_t)k);
+    size_t n_w = (size_t)k * c * fy * fx;
+    const int8_t *wt;
+    const uint8_t *bias = NULL;
     uint8_t *out = map(s, r[15], 4 * n_out);
-    if (!x || !wt || !bias || !out) {
+    if (s->rom_w) {
+        /* W_BASE and B_BASE are byte offsets into the ROMs, the bias offset is word aligned, as in conv_engine_v2 */
+        if (r[13] > s->n_rom_w || n_w > s->n_rom_w - r[13] || (r[14] & 3) || r[14] / 4 > s->n_rom_b ||
+            (size_t)k > s->n_rom_b - r[14] / 4) {
+            s->error = 1;
+            return;
+        }
+        wt = s->rom_w + r[13];
+    } else {
+        wt = (const int8_t *)map(s, r[13], n_w);
+        bias = map(s, r[14], 4 * (size_t)k);
+        if (!wt || !bias) {
+            s->error = 1;
+            return;
+        }
+    }
+    if (!x || !out) {
         s->error = 1;
         return;
     }
     for (int ko = 0; ko < k; ko++) {
         int32_t b;
-        memcpy(&b, bias + 4 * ko, 4);
+        if (s->rom_w) b = s->rom_b[r[14] / 4 + ko];
+        else memcpy(&b, bias + 4 * ko, 4);
         for (int oy = 0; oy < oh; oy++)
             for (int ox = 0; ox < ow; ox++) {
                 int32_t acc = b;
@@ -115,6 +138,7 @@ static uint32_t reg_read(void *ctx, uint32_t off) {
         return v;
     }
     if (idx == 16) return s->cycles;
+    if (idx == REG_VERSION) return s->rom_w ? ACCEL_VERSION_ROM : ACCEL_VERSION_DDR;
     if (idx >= 2 && idx <= 15) return s->regs[idx];
     return 0;
 }
@@ -141,7 +165,27 @@ sim_t *sim_create(size_t arena_bytes) {
     return s;
 }
 
+int sim_load_rom(sim_t *s, const char *export_dir) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/w_rom.mem", export_dir);
+    int8_t *w = rom_read_mem(path, 8, &s->n_rom_w);
+    snprintf(path, sizeof path, "%s/b_rom.mem", export_dir);
+    int32_t *b = rom_read_mem(path, 32, &s->n_rom_b);
+    if (!w || !b) {
+        free(w);
+        free(b);
+        return -1;
+    }
+    free(s->rom_w);
+    free(s->rom_b);
+    s->rom_w = w;
+    s->rom_b = b;
+    return 0;
+}
+
 void sim_destroy(sim_t *s) {
+    free(s->rom_w);
+    free(s->rom_b);
     free(s->mem);
     free(s);
 }

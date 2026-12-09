@@ -2,8 +2,8 @@
 -- every term (stalled cycles too) is compared with the plain formulas: elem_addr for x and out, [K][C][FY][FX] for w
 -- plus hand computed offsets and the property that every output slot is written once
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen}.vhd tests/unit/compute-engine/tb_addr_gen.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_addr_gen
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen}.vhd tests/unit/compute-engine/tb_addr_gen.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_addr_gen
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -22,14 +22,14 @@ architecture sim of tb_addr_gen is
         in_base => (others => '0'), w_base => (others => '0'),
         b_base => (others => '0'), out_base => (others => '0'));
 
-    signal s_clk   : std_logic := '0';
-    signal s_rst   : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_start : std_logic := '0';
-    signal s_step  : std_logic := '0';
-    signal s_cfg   : layer_cfg_t := C_IDLE_CFG;
+    signal s_step : std_logic := '0';
+    signal s_cfg : layer_cfg_t := C_IDLE_CFG;
 
     signal s_setup_done : std_logic;
-    signal s_lcfg  : layer_cfg_t;
+    signal s_lcfg : layer_cfg_t;
     signal s_const : addr_const_t;
     signal s_k, s_oy, s_ox, s_c, s_fy, s_fx : natural;
     signal s_at_max : std_logic_vector(5 downto 0);
@@ -88,11 +88,11 @@ begin
         constant C_NO_SPOTS : t_spot_vec(0 to 0) := (others => (others => -1));
 
         type t_bool_vec is array (natural range <>) of boolean;
-        variable v_seen   : t_bool_vec(0 to 65535);
+        variable v_seen : t_bool_vec(0 to 65535);
         variable v_checks : natural := 0;
         variable v_errors : natural := 0;
-        variable v_seed1  : positive := 5;
-        variable v_seed2  : positive := 17;
+        variable v_seed1 : positive := 5;
+        variable v_seed2 : positive := 17;
 
         impure function rand(lo, hi : integer) return integer is
             variable r : real;
@@ -264,8 +264,8 @@ begin
         -- spots: k, oy, ox, c, fy, fx, then x, w, b, out offsets (x = -1: padding)
         run_shape(16, 1, 112, 112, 3, 3, 2, 1, 1, 16, false, (
             (5, 0, 1, 0, 1, 1, 2, 49, 20, 84),
-            (5, 0, 1, 0, 0, 1, -1, 46, 20, 84),           -- top padding row
-            (5, 0, 0, 0, 1, 0, -1, 48, 20, 20),           -- left padding column
+            (5, 0, 1, 0, 0, 1, -1, 46, 20, 84), -- top padding row
+            (5, 0, 0, 0, 1, 0, -1, 48, 20, 20), -- left padding column
             (15, 55, 55, 0, 2, 2, 12543, 143, 60, 200700), -- last term of the last output
             (0, 0, 0, 0, 0, 0, -1, 0, 0, 0),
             (3, 0, 0, 0, 0, 0, -1, 27, 12, 12)));
@@ -279,13 +279,13 @@ begin
             (0, 2, 1, 0, 2, 1, -1, -1, -1, -1)));
 
         -- full ResNet-8 shortcut layers, reduced versions of the others
-        run_shape(32, 16, 56, 56, 1, 1, 2, 0, 16, 16, false, C_NO_SPOTS);   -- b2sc
-        run_shape(64, 32, 28, 28, 1, 1, 2, 0, 16, 16, false, C_NO_SPOTS);   -- b3sc
-        run_shape(17, 33, 6, 5, 3, 3, 1, 1, 16, 16, true, C_NO_SPOTS);      -- b1c1 like, partial blocks
-        run_shape(18, 20, 9, 8, 3, 3, 2, 1, 16, 16, true, C_NO_SPOTS);      -- b2c1 like
-        run_shape(16, 3, 7, 9, 3, 3, 2, 1, 1, 16, false, C_NO_SPOTS);       -- odd shape
-        run_shape(1, 1, 1, 1, 1, 1, 1, 0, 1, 1, false, C_NO_SPOTS);         -- one term
-        run_shape(2, 2, 1, 1, 3, 3, 1, 1, 16, 16, true, C_NO_SPOTS);        -- kernel larger than the input
+        run_shape(32, 16, 56, 56, 1, 1, 2, 0, 16, 16, false, C_NO_SPOTS); -- b2sc
+        run_shape(64, 32, 28, 28, 1, 1, 2, 0, 16, 16, false, C_NO_SPOTS); -- b3sc
+        run_shape(17, 33, 6, 5, 3, 3, 1, 1, 16, 16, true, C_NO_SPOTS); -- b1c1 like, partial blocks
+        run_shape(18, 20, 9, 8, 3, 3, 2, 1, 16, 16, true, C_NO_SPOTS); -- b2c1 like
+        run_shape(16, 3, 7, 9, 3, 3, 2, 1, 1, 16, false, C_NO_SPOTS); -- odd shape
+        run_shape(1, 1, 1, 1, 1, 1, 1, 0, 1, 1, false, C_NO_SPOTS); -- one term
+        run_shape(2, 2, 1, 1, 3, 3, 1, 1, 16, 16, true, C_NO_SPOTS); -- kernel larger than the input
 
         -- reset in the middle of a layer, then a new layer must run cleanly
         v_cfg := (c => 4, k => 3, h => 6, w => 6, fy => 3, fx => 3, stride => 1, pad => 1,
@@ -323,7 +323,7 @@ begin
             v_cfg.b_base := rand_addr;
             v_cfg.out_base := rand_addr;
             if n mod 50 = 0 then
-                v_cfg.in_base := (others => '0');   -- the start pointer wraps below 0
+                v_cfg.in_base := (others => '0'); -- the start pointer wraps below 0
             end if;
             run_cfg(v_cfg, rand(0, 1) = 1, C_NO_SPOTS);
         end loop;

@@ -14,18 +14,18 @@ package axi_pkg is
     -- per-board AXI limits, indexed by camus_pkg.BOARD
     type board_bool_t is array (board_t) of boolean;
     type board_slv4_t is array (board_t) of std_logic_vector(3 downto 0);
-    constant AXI_MAX_BURST_BY_BOARD : board_nat_t  := (ZEDBOARD => 16,     ULTRA96 => 16);      -- AXI3 limit; AXI4 allows up to 256
-    constant AXI_PORT_AXI3_BY_BOARD : board_bool_t := (ZEDBOARD => true,   ULTRA96 => false);   -- informational
-    constant AXI_ID_W_MAX_BY_BOARD  : board_nat_t  := (ZEDBOARD => 6,      ULTRA96 => 6);       -- ID bits of the HP port, check in Vivado
-    constant AXI_AXCACHE_BY_BOARD   : board_slv4_t := (ZEDBOARD => "0011", ULTRA96 => "0011");  -- HP port, normal non-cacheable bufferable
+    constant AXI_MAX_BURST_BY_BOARD : board_nat_t := (ZEDBOARD => 16, ULTRA96 => 16); -- AXI3 limit; AXI4 allows up to 256
+    constant AXI_PORT_AXI3_BY_BOARD : board_bool_t := (ZEDBOARD => true, ULTRA96 => false); -- informational
+    constant AXI_ID_W_MAX_BY_BOARD : board_nat_t := (ZEDBOARD => 6, ULTRA96 => 6); -- ID bits of the HP port, check in Vivado
+    constant AXI_AXCACHE_BY_BOARD : board_slv4_t := (ZEDBOARD => "0011", ULTRA96 => "0011"); -- HP port, normal non-cacheable bufferable
 
-    constant AXI_MAX_BURST : natural                      := AXI_MAX_BURST_BY_BOARD(BOARD);
-    constant AXI_PORT_AXI3 : boolean                      := AXI_PORT_AXI3_BY_BOARD(BOARD);
-    constant AXI_ID_W_MAX  : natural                      := AXI_ID_W_MAX_BY_BOARD(BOARD);
-    constant AXI_AXCACHE   : std_logic_vector(3 downto 0) := AXI_AXCACHE_BY_BOARD(BOARD);
+    constant AXI_MAX_BURST : natural := AXI_MAX_BURST_BY_BOARD(BOARD);
+    constant AXI_PORT_AXI3 : boolean := AXI_PORT_AXI3_BY_BOARD(BOARD);
+    constant AXI_ID_W_MAX : natural := AXI_ID_W_MAX_BY_BOARD(BOARD);
+    constant AXI_AXCACHE : std_logic_vector(3 downto 0) := AXI_AXCACHE_BY_BOARD(BOARD);
 
     constant AXI_BURST_INCR : std_logic_vector(1 downto 0) := "01";
-    constant AXI_PAGE_BYTES : natural := 4096;    -- a burst must not cross this boundary
+    constant AXI_PAGE_BYTES : natural := 4096; -- a burst must not cross this boundary
 
     -- ceil(log2 n), clog2(1) = 0
     function clog2(n : positive) return natural;
@@ -59,16 +59,16 @@ package body axi_pkg is
 
     function beats_to_4k(addr : unsigned; data_w : positive) return positive is
         constant C_BEAT_BYTES : positive := data_w / 8;
-        variable v_a   : unsigned(addr'length-1 downto 0);
+        variable v_a : unsigned(addr'length-1 downto 0);
         variable v_off : natural;
     begin
         v_a := addr;
         if v_a'length >= 12 then
-            v_off := to_integer(v_a(11 downto 0));    -- offset inside the 4 KB page
+            v_off := to_integer(v_a(11 downto 0)); -- offset inside the 4 KB page
         else
             v_off := to_integer(v_a);
         end if;
-        v_off := v_off - v_off mod C_BEAT_BYTES;      -- beat aligned, so the result is at least 1
+        v_off := v_off - v_off mod C_BEAT_BYTES; -- beat aligned, so the result is at least 1
         return (AXI_PAGE_BYTES - v_off) / C_BEAT_BYTES;
     end function beats_to_4k;
 

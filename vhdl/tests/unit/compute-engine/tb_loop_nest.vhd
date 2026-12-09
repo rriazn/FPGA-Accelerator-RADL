@@ -1,7 +1,7 @@
 -- self-checking unit testbench for loop_nest, compares against a plain nested-loop model
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/loop_nest.vhd tests/unit/compute-engine/tb_loop_nest.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_loop_nest
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/loop_nest.vhd tests/unit/compute-engine/tb_loop_nest.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_loop_nest
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -13,22 +13,22 @@ entity tb_loop_nest is
 end entity tb_loop_nest;
 
 architecture sim of tb_loop_nest is
-    constant C_PERIOD : time := 5 ns;   -- 200 MHz
+    constant C_PERIOD : time := 5 ns; -- 200 MHz
 
-    signal s_clk   : std_logic := '0';
-    signal s_rst   : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_start : std_logic := '0';
-    signal s_step  : std_logic := '0';
-    signal s_cfg   : layer_cfg_t := (
+    signal s_step : std_logic := '0';
+    signal s_cfg : layer_cfg_t := (
         c => 1, k => 1, h => 1, w => 1, fy => 1, fx => 1, stride => 1, pad => 0,
         in_lanes => 16, out_lanes => 16,
         in_base => (others => '0'), w_base => (others => '0'),
         b_base => (others => '0'), out_base => (others => '0'));
-    signal s_oh, s_ow  : natural := 1;
+    signal s_oh, s_ow : natural := 1;
     signal s_k, s_oy, s_ox, s_c, s_fy, s_fx : natural;
     signal s_at_max : std_logic_vector(5 downto 0);
     signal s_first, s_last, s_last_out, s_running : std_logic;
-    signal s_done  : boolean := false;
+    signal s_done : boolean := false;
 begin
 
     clk_gen : process
@@ -55,8 +55,8 @@ begin
     stim : process
         variable v_checks : natural := 0;
         variable v_errors : natural := 0;
-        variable v_seed1  : positive := 3;
-        variable v_seed2  : positive := 7;
+        variable v_seed1 : positive := 3;
+        variable v_seed2 : positive := 7;
 
         impure function rand(lo, hi : integer) return integer is
             variable r : real;
@@ -176,7 +176,7 @@ begin
                                         while v_gap > 0 loop
                                             s_step <= '0';
                                             tick;
-                                            check_term(k, oy, ox, c, fy, fx);   -- outputs hold while stalled
+                                            check_term(k, oy, ox, c, fy, fx); -- outputs hold while stalled
                                             v_gap := v_gap - 1;
                                         end loop;
                                     end if;
@@ -223,16 +223,16 @@ begin
         if s_running /= '0' then fail("started without i_start"); end if;
 
         -- degenerate layers
-        run_layer(1, 1, 1, 1, 1, 1, 1, 0, false, false);   -- one term, first = last = last_output
-        run_layer(1, 1, 1, 1, 3, 3, 1, 1, false, false);   -- 3x3 on a 1x1 image
-        run_layer(2, 2, 1, 1, 1, 1, 1, 0, false, false);   -- the worked example, 4 terms
+        run_layer(1, 1, 1, 1, 1, 1, 1, 0, false, false); -- one term, first = last = last_output
+        run_layer(1, 1, 1, 1, 3, 3, 1, 1, false, false); -- 3x3 on a 1x1 image
+        run_layer(2, 2, 1, 1, 1, 1, 1, 0, false, false); -- the worked example, 4 terms
 
         -- reduced shapes of the real layers
-        run_layer(3, 1, 8, 8, 3, 3, 2, 1, false, false);   -- stem like
-        run_layer(2, 4, 6, 6, 3, 3, 1, 1, true, false);    -- block conv like
-        run_layer(4, 16, 8, 8, 3, 3, 2, 1, false, false);  -- stride 2, 16 in channels
-        run_layer(4, 16, 8, 8, 1, 1, 2, 0, true, true);    -- 1x1 shortcut like
-        run_layer(2, 3, 5, 6, 3, 3, 1, 1, true, true);     -- non square
+        run_layer(3, 1, 8, 8, 3, 3, 2, 1, false, false); -- stem like
+        run_layer(2, 4, 6, 6, 3, 3, 1, 1, true, false); -- block conv like
+        run_layer(4, 16, 8, 8, 3, 3, 2, 1, false, false); -- stride 2, 16 in channels
+        run_layer(4, 16, 8, 8, 1, 1, 2, 0, true, true); -- 1x1 shortcut like
+        run_layer(2, 3, 5, 6, 3, 3, 1, 1, true, true); -- non square
 
         -- full size stem, 451584 terms
         run_layer(16, 1, 112, 112, 3, 3, 2, 1, false, false);

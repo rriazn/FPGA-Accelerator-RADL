@@ -2,8 +2,8 @@
 -- directed cases (rounding ties, clipping, extremes), a random sweep against an independent reference,
 -- a reset in flight, and one layer of golden vectors (input <layer>_<G_IN>.mem, expected <layer>_rq.mem)
 -- run from vhdl/ (GHDL, VHDL-2008), G_LAYER = none skips the golden part, m0 and shift are in build/export/layers.txt:
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/requant.vhd tests/unit/compute-engine/tb_requant.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_requant -gG_LAYER=stem -gG_M0=56454 -gG_SHIFT=23
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/requant.vhd tests/unit/compute-engine/tb_requant.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_requant -gG_LAYER=stem -gG_M0=56454 -gG_SHIFT=23
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -14,32 +14,32 @@ use work.camus_pkg.all;
 
 entity tb_requant is
     generic (
-        G_LAYER  : string := "none";
-        G_FRAME  : string := "f000";
-        G_IN     : string := "acc";       -- input file suffix, b1skip uses "in"
-        G_M0     : natural := 56454;
-        G_SHIFT  : natural := 23;
+        G_LAYER : string := "none";
+        G_FRAME : string := "f000";
+        G_IN : string := "acc"; -- input file suffix, b1skip uses "in"
+        G_M0 : natural := 56454;
+        G_SHIFT : natural := 23;
         G_EXPORT : string := "../build/export";
         G_RANDOM : natural := 20000
     );
 end entity tb_requant;
 
 architecture sim of tb_requant is
-    constant C_PERIOD : time := 5 ns;   -- 200 MHz
-    constant C_LATENCY : natural := 2;  -- clocks from i_valid to o_valid
+    constant C_PERIOD : time := 5 ns; -- 200 MHz
+    constant C_LATENCY : natural := 2; -- clocks from i_valid to o_valid
 
-    signal s_clk   : std_logic := '0';
-    signal s_rst   : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_valid : std_logic := '0';
-    signal s_acc   : acc_t := (others => '0');
-    signal s_m0    : unsigned(MULT_W-1 downto 0) := (others => '0');
+    signal s_acc : acc_t := (others => '0');
+    signal s_m0 : unsigned(MULT_W-1 downto 0) := (others => '0');
     signal s_shift : unsigned(5 downto 0) := to_unsigned(16, 6);
-    signal s_exp   : acc_t := (others => '0');   -- expected unclipped result of the input in s_acc
+    signal s_exp : acc_t := (others => '0'); -- expected unclipped result of the input in s_acc
     signal s_o_valid : std_logic;
-    signal s_o_wide  : signed(ACC_W-1 downto 0);
-    signal s_o_relu  : act_t;
+    signal s_o_wide : signed(ACC_W-1 downto 0);
+    signal s_o_relu : act_t;
     signal s_stim_done : boolean := false;
-    signal s_finished  : boolean := false;
+    signal s_finished : boolean := false;
 
     -- independent reference: floor division instead of the shift of the design
     function ref_wide(a : acc_t; m0 : natural; sh : natural) return acc_t is
@@ -47,7 +47,7 @@ architecture sim of tb_requant is
     begin
         v_num := resize(a * to_signed(m0, 18), 64) + shift_left(to_signed(1, 64), sh - 1);
         v_den := shift_left(to_signed(1, 64), sh);
-        v_q := v_num / v_den;      -- truncates toward zero
+        v_q := v_num / v_den; -- truncates toward zero
         v_r := v_num rem v_den;
         if v_num < 0 and v_r /= 0 then
             v_q := v_q - 1;
@@ -227,16 +227,16 @@ begin
         -- hand computed cases: example from the stem layer, ties round up, clipping
         hand(1206, 56454, 23, 8);
         hand(0, 56454, 23, 0);
-        hand(1, 32768, 16, 1);        -- 0.5 -> 1
-        hand(-1, 32768, 16, 0);       -- -0.5 -> 0
-        hand(3, 32768, 16, 2);        -- 1.5 -> 2
-        hand(-3, 32768, 16, -1);      -- -1.5 -> -1
-        hand(200, 32768, 15, 200);    -- above 127, the unclipped value must survive
+        hand(1, 32768, 16, 1); -- 0.5 -> 1
+        hand(-1, 32768, 16, 0); -- -0.5 -> 0
+        hand(3, 32768, 16, 2); -- 1.5 -> 2
+        hand(-3, 32768, 16, -1); -- -1.5 -> -1
+        hand(200, 32768, 15, 200); -- above 127, the unclipped value must survive
         hand(127, 32768, 15, 127);
         hand(128, 32768, 15, 128);
         hand(-5, 32768, 15, -5);
-        hand(5, 1, 1, 3);             -- shift 1: (5 + 1) >> 1
-        hand(-5, 1, 1, -2);           -- (-5 + 1) >> 1 = -2
+        hand(5, 1, 1, 3); -- shift 1: (5 + 1) >> 1
+        hand(-5, 1, 1, -2); -- (-5 + 1) >> 1 = -2
         idle(2);
 
         -- extremes: largest and smallest acc with the largest m0, and a long stream of the same value
@@ -252,7 +252,7 @@ begin
         for sh in 1 to 30 loop
             v_max := 65535;
             if sh < 16 then
-                v_max := 2 ** sh - 1;   -- keeps m0 / 2^shift below 1 so the result fits 32 bit
+                v_max := 2 ** sh - 1; -- keeps m0 / 2^shift below 1 so the result fits 32 bit
             end if;
             for j in 1 to 20 loop
                 rand(1, v_max, v_m0);
@@ -287,10 +287,10 @@ begin
             hand(100 * i, 56454, 16, (100 * i * 56454 + 32768) / 65536);
         end loop;
         s_rst <= '1';
-        hand(777, 56454, 16, (777 * 56454 + 32768) / 65536);   -- an input during reset is dropped as well
+        hand(777, 56454, 16, (777 * 56454 + 32768) / 65536); -- an input during reset is dropped as well
         s_rst <= '0';
         idle(C_LATENCY + 2);
-        hand(1206, 56454, 23, 8);     -- it still works afterwards
+        hand(1206, 56454, 23, 8); -- it still works afterwards
         idle(C_LATENCY + 2);
 
         -- golden vectors of one layer
@@ -305,7 +305,7 @@ begin
                 send(parse_hex(l_in.all), G_M0, G_SHIFT, parse_hex(l_rq.all));
                 v_n := v_n + 1;
                 if v_n mod 7 = 0 then
-                    idle(1);        -- bubbles in the stream
+                    idle(1); -- bubbles in the stream
                 end if;
             end loop;
             assert endfile(f_in) and endfile(f_rq) report "golden files differ in length" severity failure;

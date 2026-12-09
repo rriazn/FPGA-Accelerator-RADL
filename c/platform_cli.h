@@ -1,7 +1,8 @@
 /* Picks the backend of a program from its command line, shared by camus_accel and accel_probe
- *   (no option)                      software stand-in (accel_sim.c)
- *   --regs <addr> --mem <addr>:<size>   board backend (board_platform.c), numbers in hex (0x...) or decimal
- * the two options are removed from argv, so the program parses what is left; it exits with a message on bad input */
+ * (no option) software stand-in (accel_sim.c)
+ * --regs <addr> --mem <addr>:<size> board backend (board_platform.c), numbers in hex (0x...) or decimal
+ * --sim-rom <export_dir> stand-in as the VERSION 2 accelerator with the ROM images of <export_dir>, not with --regs and --mem
+ * the options are removed from argv, so the program parses what is left; it exits with a message on bad input */
 #ifndef PLATFORM_CLI_H
 #define PLATFORM_CLI_H
 

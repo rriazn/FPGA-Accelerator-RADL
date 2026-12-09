@@ -37,24 +37,24 @@ Then Ethernet for copying, if the image runs an SSH server (`ps | grep -E 'sshd|
 **Look around** and note the answers in the sheet (settles D4; the board revision is printed on the board):
 ```sh
 uname -a; cat /etc/os-release; cat /proc/cpuinfo; gcc --version; make --version; nproc
-ls /sys/devices/system/cpu/cpufreq/      # missing means no frequency scaling, the clock is fixed at boot
+ls /sys/devices/system/cpu/cpufreq/ # missing means no frequency scaling, the clock is fixed at boot
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies
 df -h ~; free -m; ip addr
-top -bn1 | head -20                      # background load (desktop, network services)
+top -bn1 | head -20 # background load (desktop, network services)
 ```
 
 **Copy (M2).** With SSH, from the project root on the laptop: `scp build/board.tar.gz root@192.168.1.10:~`. Without a network: copy it to the SD card's FAT boot partition on the laptop, then on the board find it with `mount` (it may be mounted already) or `mount /dev/mmcblk0p1 /mnt`. On the board:
 ```sh
-mkdir -p ~/camus && cd ~/camus && tar xzf ~/board.tar.gz && cd c      # or tar xzf /mnt/board.tar.gz
+mkdir -p ~/camus && cd ~/camus && tar xzf ~/board.tar.gz && cd c # or tar xzf /mnt/board.tar.gz
 ```
 
 **Build (M2).** With gcc on the board: `make 2>&1 | tee make.log` gives native `camus_naive_O0` and `_O2`. Without gcc: use the prebuilt static binaries in `armhf/` (cross gcc 7.5, same flags as the Makefile, hard float, no NEON).
 
 **First run (M3).** `board_run.sh` records the conditions (kernel, OS, CPU, gcc, governor, frequencies, load, md5 of the model files), then runs `-O0` and `-O2` pinned to the last core (core 1), and writes everything to `results_<host>_<date>.log`:
 ```sh
-sh board_run.sh . 1        # native binaries, 1 pass
-sh board_run.sh armhf 1    # prebuilt binaries
-FRAMES=10 LEVELS=O2 sh board_run.sh armhf 1    # quick check: first 10 frames, -O2 only
+sh board_run.sh . 1 # native binaries, 1 pass
+sh board_run.sh armhf 1 # prebuilt binaries
+FRAMES=10 LEVELS=O2 sh board_run.sh armhf 1 # quick check: first 10 frames, -O2 only
 ```
 Expect `accuracy 0.9550`, `bit-exact vs test_logits.bin: yes` and `exit code 0` for both. Rough guess, not measured: on a 667 MHz Cortex-A9 the `-O0` pass over 200 frames may take several minutes. If time allows, run native and prebuilt and note both.
 

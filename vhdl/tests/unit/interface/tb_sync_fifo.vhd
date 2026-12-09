@@ -1,15 +1,15 @@
 -- Author: Olimjon Mirzayusupov
 -- self-checking unit test for sync_fifo against its contract (.gateflow/plans/axi-ddr-master.md section F4)
 -- a model is compared at every rising edge with the outputs left by the previous edge:
---   o_rd_valid = (words held > 0), o_rd_data = oldest word, o_count = words held, o_wr_ready = (words held < G_DEPTH)
+-- o_rd_valid = (words held > 0), o_rd_data = oldest word, o_count = words held, o_wr_ready = (words held < G_DEPTH)
 -- so a word written into an empty FIFO must be visible one clock later, and o_count must move at the same edge as
 -- the write or the pop; a monitor checks that the outputs only change right after a rising edge (flip-flops)
 -- phases: reset, fill with the reader stopped, drain, full-speed streaming (throughput), random traffic,
 -- reset while holding data; a pending write is held until it is accepted (valid/ready source)
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e), for example with depths 1, 2, 3 and 64:
---   ghdl -a --std=08 --workdir=<dir> src/interface/sync_fifo.vhd tests/unit/interface/tb_sync_fifo.vhd
---   ghdl -e --std=08 --workdir=<dir> tb_sync_fifo
---   ghdl -r --std=08 --workdir=<dir> tb_sync_fifo -gG_DEPTH=64 -gG_SEED=3
+-- ghdl -a --std=08 --workdir=<dir> src/interface/sync_fifo.vhd tests/unit/interface/tb_sync_fifo.vhd
+-- ghdl -e --std=08 --workdir=<dir> tb_sync_fifo
+-- ghdl -r --std=08 --workdir=<dir> tb_sync_fifo -gG_DEPTH=64 -gG_SEED=3
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -17,25 +17,25 @@ use ieee.math_real.all;
 
 entity tb_sync_fifo is
     generic (
-        G_DEPTH  : positive := 4;
-        G_SEED   : positive := 1;
-        G_RANDOM : natural := 20000      -- clocks of random traffic
+        G_DEPTH : positive := 4;
+        G_SEED : positive := 1;
+        G_RANDOM : natural := 20000 -- clocks of random traffic
     );
 end entity tb_sync_fifo;
 
 architecture sim of tb_sync_fifo is
     constant C_PERIOD : time := 5 ns;
-    constant C_WIDTH  : positive := 16;
+    constant C_WIDTH : positive := 16;
 
-    signal s_clk      : std_logic := '0';
-    signal s_rst      : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_wr_valid : std_logic := '0';
     signal s_wr_ready : std_logic;
-    signal s_wr_data  : std_logic_vector(C_WIDTH-1 downto 0) := (others => '0');
+    signal s_wr_data : std_logic_vector(C_WIDTH-1 downto 0) := (others => '0');
     signal s_rd_valid : std_logic;
     signal s_rd_ready : std_logic := '0';
-    signal s_rd_data  : std_logic_vector(C_WIDTH-1 downto 0);
-    signal s_count    : natural range 0 to G_DEPTH;
+    signal s_rd_data : std_logic_vector(C_WIDTH-1 downto 0);
+    signal s_count : natural range 0 to G_DEPTH;
     signal s_finished : boolean := false;
 begin
     s_clk <= not s_clk after C_PERIOD / 2 when not s_finished;
@@ -46,15 +46,15 @@ begin
             G_DEPTH => G_DEPTH
         )
         port map (
-            i_clk      => s_clk,
-            i_rst      => s_rst,
+            i_clk => s_clk,
+            i_rst => s_rst,
             i_wr_valid => s_wr_valid,
             o_wr_ready => s_wr_ready,
-            i_wr_data  => s_wr_data,
+            i_wr_data => s_wr_data,
             o_rd_valid => s_rd_valid,
             i_rd_ready => s_rd_ready,
-            o_rd_data  => s_rd_data,
-            o_count    => s_count
+            o_rd_data => s_rd_data,
+            o_count => s_count
         );
 
     -- the outputs come from flip-flops, so they may only change in the delta cycles of a rising edge;
@@ -69,18 +69,18 @@ begin
 
     process
         type model_t is array (0 to G_DEPTH-1) of std_logic_vector(C_WIDTH-1 downto 0);
-        variable v_q      : model_t;
-        variable v_head   : natural range 0 to G_DEPTH-1 := 0;
-        variable v_n      : natural range 0 to G_DEPTH := 0;
-        variable v_next   : natural := 0;
+        variable v_q : model_t;
+        variable v_head : natural range 0 to G_DEPTH-1 := 0;
+        variable v_n : natural range 0 to G_DEPTH := 0;
+        variable v_next : natural := 0;
         variable v_errors : natural := 0;
-        variable v_seed1  : positive := G_SEED;
-        variable v_seed2  : positive := 4711;
-        variable v_pops   : natural := 0;
-        variable v_full   : natural := 0;
+        variable v_seed1 : positive := G_SEED;
+        variable v_seed2 : positive := 4711;
+        variable v_pops : natural := 0;
+        variable v_full : natural := 0;
         variable v_bypass : natural := 0;
-        variable v_both   : natural := 0;
-        variable v_start  : natural;
+        variable v_both : natural := 0;
+        variable v_start : natural;
 
         procedure check(cond : boolean; msg : string) is
         begin
@@ -157,7 +157,7 @@ begin
         wait until falling_edge(s_clk);
         check(s_wr_ready = '0' and s_rd_valid = '0' and s_count = 0, "outputs during reset");
         s_rst <= '0';
-        wait until rising_edge(s_clk);    -- first edge out of reset, o_wr_ready rises here
+        wait until rising_edge(s_clk); -- first edge out of reset, o_wr_ready rises here
         wait until falling_edge(s_clk);
 
         -- fill with the reader stopped, then drain

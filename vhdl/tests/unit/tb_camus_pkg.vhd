@@ -1,7 +1,7 @@
 -- unit test for the functions of camus_pkg
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd tests/unit/tb_camus_pkg.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_camus_pkg
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd tests/unit/tb_camus_pkg.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_camus_pkg
 library ieee;
 use ieee.numeric_std.all;
 

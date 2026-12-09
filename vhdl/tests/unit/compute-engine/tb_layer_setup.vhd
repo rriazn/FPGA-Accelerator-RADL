@@ -1,7 +1,7 @@
 -- self-checking unit testbench for layer_setup: oh, ow, every address step, the latched config and the setup length
 -- run from vhdl/ (GHDL, VHDL-2008):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/layer_setup.vhd tests/unit/compute-engine/tb_layer_setup.vhd
---   ghdl -r --std=08 --workdir=<dir> tb_layer_setup
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/layer_setup.vhd tests/unit/compute-engine/tb_layer_setup.vhd
+-- ghdl -r --std=08 --workdir=<dir> tb_layer_setup
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -20,12 +20,12 @@ architecture sim of tb_layer_setup is
         in_base => (others => '0'), w_base => (others => '0'),
         b_base => (others => '0'), out_base => (others => '0'));
 
-    signal s_clk   : std_logic := '0';
-    signal s_rst   : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_start : std_logic := '0';
-    signal s_cfg   : layer_cfg_t := C_IDLE_CFG;
+    signal s_cfg : layer_cfg_t := C_IDLE_CFG;
     signal s_busy, s_done : std_logic;
-    signal s_lcfg  : layer_cfg_t;
+    signal s_lcfg : layer_cfg_t;
     signal s_const : addr_const_t;
     signal s_finished : boolean := false;
 begin
@@ -50,8 +50,8 @@ begin
     stim : process
         variable v_checks : natural := 0;
         variable v_errors : natural := 0;
-        variable v_seed1  : positive := 11;
-        variable v_seed2  : positive := 29;
+        variable v_seed1 : positive := 11;
+        variable v_seed2 : positive := 29;
 
         impure function rand(lo, hi : integer) return integer is
             variable r : real;
@@ -163,14 +163,14 @@ begin
         check(s_busy = '0' and s_done = '0', "idle after reset");
 
         -- the ResNet-8 conv layers: k, c, h, w, fy, fx, stride, pad, in lanes, out lanes
-        run_shape(16, 1, 112, 112, 3, 3, 2, 1, 1, 16);   -- stem
-        run_shape(16, 16, 56, 56, 3, 3, 1, 1, 16, 16);   -- b1c1, b1c2
-        run_shape(32, 16, 56, 56, 3, 3, 2, 1, 16, 16);   -- b2c1
-        run_shape(32, 32, 28, 28, 3, 3, 1, 1, 16, 16);   -- b2c2
-        run_shape(32, 16, 56, 56, 1, 1, 2, 0, 16, 16);   -- b2sc
-        run_shape(64, 32, 28, 28, 3, 3, 2, 1, 16, 16);   -- b3c1
-        run_shape(64, 64, 14, 14, 3, 3, 1, 1, 16, 16);   -- b3c2
-        run_shape(64, 32, 28, 28, 1, 1, 2, 0, 16, 16);   -- b3sc
+        run_shape(16, 1, 112, 112, 3, 3, 2, 1, 1, 16); -- stem
+        run_shape(16, 16, 56, 56, 3, 3, 1, 1, 16, 16); -- b1c1, b1c2
+        run_shape(32, 16, 56, 56, 3, 3, 2, 1, 16, 16); -- b2c1
+        run_shape(32, 32, 28, 28, 3, 3, 1, 1, 16, 16); -- b2c2
+        run_shape(32, 16, 56, 56, 1, 1, 2, 0, 16, 16); -- b2sc
+        run_shape(64, 32, 28, 28, 3, 3, 2, 1, 16, 16); -- b3c1
+        run_shape(64, 64, 14, 14, 3, 3, 1, 1, 16, 16); -- b3c2
+        run_shape(64, 32, 28, 28, 1, 1, 2, 0, 16, 16); -- b3sc
 
         -- corner cases: one output, kernel larger than the input, largest stride and pad
         run_shape(1, 1, 1, 1, 1, 1, 1, 0, 1, 1);

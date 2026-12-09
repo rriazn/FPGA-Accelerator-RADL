@@ -10,16 +10,16 @@ entity loop_nest is
     port (
         i_clk, i_rst : in std_logic;
         i_cfg : in layer_cfg_t;
-        i_oh, i_ow : in natural;    -- output height and width from layer_setup, latched at start
+        i_oh, i_ow : in natural; -- output height and width from layer_setup, latched at start
         i_start : in std_logic; -- begin layer
-        i_step : in std_logic;  -- advance to the next iteration
-        o_k, o_oy, o_ox, o_c, o_fy, o_fx : out natural;   -- current indices
+        i_step : in std_logic; -- advance to the next iteration
+        o_k, o_oy, o_ox, o_c, o_fy, o_fx : out natural; -- current indices
         -- k: output channel, oy/ox: row/col of output pixel, c: input channel, fy/fx: row/col of kernel winfdow
         -- index at its last value, bits 0 fx, 1 fy, 2 c, 3 ox, 4 oy, 5 k
         -- the lowest 0 bit is the loop that advances on the next step, addr_gen follows it
         o_at_max : out std_logic_vector(5 downto 0);
         o_first_mac, o_last_mac : out std_logic; -- first / last iteration of the current output element
-        o_last_output : out std_logic;  -- last output element of the layer
+        o_last_output : out std_logic; -- last output element of the layer
         o_running : out std_logic
     );
 end entity loop_nest;
@@ -79,7 +79,7 @@ begin
                                     if s_k /= s_k_max then
                                         s_k <= s_k + 1;
                                     else
-                                        s_running <= '0';   -- the accepted term was the last one
+                                        s_running <= '0'; -- the accepted term was the last one
                                     end if;
                                 end if;
                             end if;

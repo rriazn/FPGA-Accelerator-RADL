@@ -1,7 +1,7 @@
 /* Board backend of the conv accelerator: platform_t over /dev/mem, for Linux on the Zynq (not tested on a board yet)
  * registers: the AXI-Lite slave at regs_phys, read and written with volatile 32 bit accesses
  * DMA memory: a range of DDR that Linux must not use (kernel mem= argument or reserved-memory in the device tree),
- *   mapped uncached (O_SYNC), so flush and invalidate only order the accesses, no cache maintenance is needed
+ * mapped uncached (O_SYNC), so flush and invalidate only order the accesses, no cache maintenance is needed
  * the addresses come from the block design (Vivado address editor) and the boot setup, they are parameters, not constants
  * decision A of the board backend discussion: simplest for v1, the ARM steps are slow on uncached memory, see accel.h dma_copy
  */

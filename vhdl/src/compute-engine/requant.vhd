@@ -15,10 +15,10 @@ entity requant is
         i_valid : in std_logic;
         i_acc : in acc_t;
         i_m0 : in unsigned(MULT_W-1 downto 0);
-        i_shift : in unsigned(5 downto 0);       -- 16 to 26 in the current export
+        i_shift : in unsigned(5 downto 0); -- 16 to 26 in the current export
         o_valid : out std_logic;
         o_y_wide : out signed(ACC_W-1 downto 0); -- unclipped
-        o_y_relu8 : out act_t                    -- clipped to 0..127
+        o_y_relu8 : out act_t -- clipped to 0..127
     );
 end entity requant;
 

@@ -1,18 +1,18 @@
 -- Author: Olimjon Mirzayusupov
 -- self-test of axi_mem_model (tests/models/axi_mem_model_pkg.vhd, axi_mem_model_shared.vhd, axi_mem_model.vhd), the reference that the AXI master testbenches rely on
 -- a directed AXI master (one channel action at a time, ready/valid driven at falling edges) checks:
---   backdoor write/read and the x"A5" fill, a write burst then a read burst of the same data, byte strobes,
---   W beats before their AW, out-of-order returns across IDs with order kept inside an ID, SLVERR only while
---   i_err_en is on and only for beats inside the window (an erroring write beat is not written), the acceptance
---   limit, the stall and 4 KB statistics, and zero violations for all of that
+-- backdoor write/read and the x"A5" fill, a write burst then a read burst of the same data, byte strobes,
+-- W beats before their AW, out-of-order returns across IDs with order kept inside an ID, SLVERR only while
+-- i_err_en is on and only for beats inside the window (an erroring write beat is not written), the acceptance
+-- limit, the stall and 4 KB statistics, and zero violations for all of that
 -- negative tests (G_FAIL_ON_VIOLATION = false): every protocol check of the model must count its violation:
---   burst type, size, length, 4 KB crossing, alignment, WLAST early and late, write outside the regions,
---   AR payload change before the handshake, X on a valid
+-- burst type, size, length, 4 KB crossing, alignment, WLAST early and late, write outside the regions,
+-- AR payload change before the handshake, X on a valid
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e):
---   ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/axi_pkg.vhd tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd \
---        tests/unit/interface/tb_axi_mem_model.vhd
---   ghdl -e --std=08 --workdir=<dir> tb_axi_mem_model
---   ghdl -r --std=08 --workdir=<dir> tb_axi_mem_model -gG_DATA_W=128 -gG_SEED=2
+-- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/axi_pkg.vhd tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd \
+-- tests/unit/interface/tb_axi_mem_model.vhd
+-- ghdl -e --std=08 --workdir=<dir> tb_axi_mem_model
+-- ghdl -r --std=08 --workdir=<dir> tb_axi_mem_model -gG_DATA_W=128 -gG_SEED=2
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -25,54 +25,54 @@ use work.axi_mem_model_shared.all;
 entity tb_axi_mem_model is
     generic (
         G_DATA_W : positive := 64;
-        G_SEED   : positive := 1
+        G_SEED : positive := 1
     );
 end entity tb_axi_mem_model;
 
 architecture sim of tb_axi_mem_model is
     constant C_PERIOD : time := 5 ns;
-    constant C_ID_W   : positive := 2;
-    constant C_BYTES  : positive := G_DATA_W / 8;
+    constant C_ID_W : positive := 2;
+    constant C_BYTES : positive := G_DATA_W / 8;
     constant C_ACCEPT : positive := 4;
-    constant C_ERR_LO : natural := 16#10008100#;     -- not on a 4 KB boundary, so a burst can straddle the window start
+    constant C_ERR_LO : natural := 16#10008100#; -- not on a 4 KB boundary, so a burst can straddle the window start
     constant C_ERR_HI : natural := 16#10008200#;
-    constant C_SIZE   : std_logic_vector(2 downto 0) := axi_size(G_DATA_W);
-    constant C_ONES   : std_logic_vector(C_BYTES-1 downto 0) := (others => '1');
+    constant C_SIZE : std_logic_vector(2 downto 0) := axi_size(G_DATA_W);
+    constant C_ONES : std_logic_vector(C_BYTES-1 downto 0) := (others => '1');
 
-    signal s_clk    : std_logic := '0';
-    signal s_rst    : std_logic := '1';
+    signal s_clk : std_logic := '0';
+    signal s_rst : std_logic := '1';
     signal s_err_en : boolean := false;
     signal s_finished : boolean := false;
 
-    signal s_arid    : std_logic_vector(C_ID_W-1 downto 0) := (others => '0');
-    signal s_araddr  : std_logic_vector(31 downto 0) := (others => '0');
-    signal s_arlen   : std_logic_vector(7 downto 0) := (others => '0');
-    signal s_arsize  : std_logic_vector(2 downto 0) := C_SIZE;
+    signal s_arid : std_logic_vector(C_ID_W-1 downto 0) := (others => '0');
+    signal s_araddr : std_logic_vector(31 downto 0) := (others => '0');
+    signal s_arlen : std_logic_vector(7 downto 0) := (others => '0');
+    signal s_arsize : std_logic_vector(2 downto 0) := C_SIZE;
     signal s_arburst : std_logic_vector(1 downto 0) := AXI_BURST_INCR;
     signal s_arvalid : std_logic := '0';
     signal s_arready : std_logic;
-    signal s_rid     : std_logic_vector(C_ID_W-1 downto 0);
-    signal s_rdata   : std_logic_vector(G_DATA_W-1 downto 0);
-    signal s_rresp   : std_logic_vector(1 downto 0);
-    signal s_rlast   : std_logic;
-    signal s_rvalid  : std_logic;
-    signal s_rready  : std_logic := '0';
-    signal s_awid    : std_logic_vector(C_ID_W-1 downto 0) := (others => '0');
-    signal s_awaddr  : std_logic_vector(31 downto 0) := (others => '0');
-    signal s_awlen   : std_logic_vector(7 downto 0) := (others => '0');
-    signal s_awsize  : std_logic_vector(2 downto 0) := C_SIZE;
+    signal s_rid : std_logic_vector(C_ID_W-1 downto 0);
+    signal s_rdata : std_logic_vector(G_DATA_W-1 downto 0);
+    signal s_rresp : std_logic_vector(1 downto 0);
+    signal s_rlast : std_logic;
+    signal s_rvalid : std_logic;
+    signal s_rready : std_logic := '0';
+    signal s_awid : std_logic_vector(C_ID_W-1 downto 0) := (others => '0');
+    signal s_awaddr : std_logic_vector(31 downto 0) := (others => '0');
+    signal s_awlen : std_logic_vector(7 downto 0) := (others => '0');
+    signal s_awsize : std_logic_vector(2 downto 0) := C_SIZE;
     signal s_awburst : std_logic_vector(1 downto 0) := AXI_BURST_INCR;
     signal s_awvalid : std_logic := '0';
     signal s_awready : std_logic;
-    signal s_wdata   : std_logic_vector(G_DATA_W-1 downto 0) := (others => '0');
-    signal s_wstrb   : std_logic_vector(C_BYTES-1 downto 0) := (others => '0');
-    signal s_wlast   : std_logic := '0';
-    signal s_wvalid  : std_logic := '0';
-    signal s_wready  : std_logic;
-    signal s_bid     : std_logic_vector(C_ID_W-1 downto 0);
-    signal s_bresp   : std_logic_vector(1 downto 0);
-    signal s_bvalid  : std_logic;
-    signal s_bready  : std_logic := '0';
+    signal s_wdata : std_logic_vector(G_DATA_W-1 downto 0) := (others => '0');
+    signal s_wstrb : std_logic_vector(C_BYTES-1 downto 0) := (others => '0');
+    signal s_wlast : std_logic := '0';
+    signal s_wvalid : std_logic := '0';
+    signal s_wready : std_logic;
+    signal s_bid : std_logic_vector(C_ID_W-1 downto 0);
+    signal s_bresp : std_logic_vector(1 downto 0);
+    signal s_bvalid : std_logic;
+    signal s_bready : std_logic := '0';
 
     -- a recognisable beat: byte i = (address + i + salt) mod 256
     function pattern(addr : unsigned(31 downto 0); salt : natural) return std_logic_vector is
@@ -88,20 +88,20 @@ begin
 
     u_mem : entity work.axi_mem_model
         generic map (
-            G_DATA_W            => G_DATA_W,
-            G_ID_W              => C_ID_W,
-            G_ADDR_W            => 32,
-            G_MAX_BURST         => 16,
-            G_READY_PCT         => 70,
-            G_RD_LAT_MAX        => 6,
-            G_WR_LAT_MAX        => 6,
-            G_REORDER           => true,
-            G_ACCEPT            => C_ACCEPT,
-            G_RVALID_GAP_PCT    => 10,
-            G_ERR_ADDR_LO       => C_ERR_LO,
-            G_ERR_ADDR_HI       => C_ERR_HI,
+            G_DATA_W => G_DATA_W,
+            G_ID_W => C_ID_W,
+            G_ADDR_W => 32,
+            G_MAX_BURST => 16,
+            G_READY_PCT => 70,
+            G_RD_LAT_MAX => 6,
+            G_WR_LAT_MAX => 6,
+            G_REORDER => true,
+            G_ACCEPT => C_ACCEPT,
+            G_RVALID_GAP_PCT => 10,
+            G_ERR_ADDR_LO => C_ERR_LO,
+            G_ERR_ADDR_HI => C_ERR_HI,
             G_FAIL_ON_VIOLATION => false,
-            G_SEED              => G_SEED
+            G_SEED => G_SEED
         )
         port map (
             i_clk => s_clk, i_rst => s_rst, i_err_en => s_err_en,
@@ -118,17 +118,17 @@ begin
 
     process
         variable v_errors : natural := 0;
-        variable v_ok     : boolean;
-        variable v_id     : natural;
-        variable v_data   : std_logic_vector(G_DATA_W-1 downto 0);
-        variable v_exp    : std_logic_vector(G_DATA_W-1 downto 0);
-        variable v_resp   : std_logic_vector(1 downto 0);
-        variable v_last   : std_logic;
-        variable v_addr   : unsigned(31 downto 0);
-        variable v_base   : unsigned(31 downto 0);
+        variable v_ok : boolean;
+        variable v_id : natural;
+        variable v_data : std_logic_vector(G_DATA_W-1 downto 0);
+        variable v_exp : std_logic_vector(G_DATA_W-1 downto 0);
+        variable v_resp : std_logic_vector(1 downto 0);
+        variable v_last : std_logic;
+        variable v_addr : unsigned(31 downto 0);
+        variable v_base : unsigned(31 downto 0);
         variable v_cnt0, v_cnt1, v_ooo : natural;
         variable v_before : natural;
-        variable v_half   : std_logic_vector(C_BYTES-1 downto 0);
+        variable v_half : std_logic_vector(C_BYTES-1 downto 0);
 
         procedure check(cond : boolean; msg : string) is
         begin
@@ -333,7 +333,7 @@ begin
                 else
                     check(v_id = 1 and v_data = pattern(v_base + to_unsigned(64 * C_BYTES, 32), 0), "ID 1 beat wrong");
                     if v_cnt0 = 0 then
-                        v_ooo := v_ooo + 1;      -- the younger ID 1 burst came first
+                        v_ooo := v_ooo + 1; -- the younger ID 1 burst came first
                     end if;
                     v_cnt1 := v_cnt1 + 1;
                 end if;
@@ -386,7 +386,7 @@ begin
             end if;
         end loop;
         check(v_ok, "an AR was accepted beyond the acceptance limit");
-        r(v_id, v_data, v_resp, v_last);          -- one burst returned, room for one more
+        r(v_id, v_data, v_resp, v_last); -- one burst returned, room for one more
         loop
             wait until rising_edge(s_clk);
             exit when s_arready = '1';
@@ -450,8 +450,8 @@ begin
         reset_model;
         v_before := axi_stats.violations(VIO_WLAST);
         aw(0, x"10001400", 1);
-        w(pattern(v_base, 0), C_ONES, '1');        -- early WLAST
-        w(pattern(v_base, 0), C_ONES, '0');        -- missing WLAST on the last beat
+        w(pattern(v_base, 0), C_ONES, '1'); -- early WLAST
+        w(pattern(v_base, 0), C_ONES, '0'); -- missing WLAST on the last beat
         idle(3);
         check(axi_stats.violations(VIO_WLAST) >= v_before + 2, "early and missing WLAST were not both detected");
 

@@ -1,0 +1,24 @@
+package quant_pkg is
+  constant STEM_M0 : natural := 56454;
+  constant STEM_SHIFT : natural := 23;
+  constant B1C1_M0 : natural := 45967;
+  constant B1C1_SHIFT : natural := 24;
+  constant B1C2_M0 : natural := 44186;
+  constant B1C2_SHIFT : natural := 24;
+  constant B2C1_M0 : natural := 33607;
+  constant B2C1_SHIFT : natural := 23;
+  constant B2C2_M0 : natural := 34733;
+  constant B2C2_SHIFT : natural := 24;
+  constant B2SC_M0 : natural := 58000;
+  constant B2SC_SHIFT : natural := 23;
+  constant B3C1_M0 : natural := 55270;
+  constant B3C1_SHIFT : natural := 24;
+  constant B3C2_M0 : natural := 52973;
+  constant B3C2_SHIFT : natural := 26;
+  constant B3SC_M0 : natural := 44294;
+  constant B3SC_SHIFT : natural := 23;
+  constant B1SKIP_M0 : natural := 46495;
+  constant B1SKIP_SHIFT : natural := 16;
+  constant W_ROM_BYTES : natural := 76432;
+  constant B_ROM_WORDS : natural := 336;
+end package;

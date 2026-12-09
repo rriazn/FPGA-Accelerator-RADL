@@ -127,7 +127,7 @@ The way to the board is [connect-to-board.md](../connect-to-board.md) (UART, Eth
 | `BOARD` in `camus_pkg` | `ZEDBOARD` |
 | PS board preset / DDR settings | |
 | PL clock requested / actual in the running board | requested 10 MHz; the lab boot image started `FCLK_CLK0` at 99999999 Hz, set to 10 MHz through `/sys/class/fclk/fclk0/set_rate` after loading the bitstream |
-| WNS / TNS | |
+| WNS / TNS | 10 MHz build (2026-11-18): not recorded. 100 MHz build (2026-12-08, routed, 10.000 ns): WNS +0.974 ns, TNS 0, WHS +0.035 ns. **Vivado only, not tested on the board**, see [timing-100mhz-2026-12-08.md](../timing-100mhz-2026-12-08.md#L5) |
 | DSP / BRAM / LUT | |
 | `s_axi` base address | `0x4000_0000` |
 | DDR segment seen by `m_axi` | |

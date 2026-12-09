@@ -1,0 +1,77 @@
+SPEAKER NOTES, RADL_pres_2.pptx, slides 6 to 8 (Olimjon)
+========================================================
+
+
+SLIDE 6: PIPELINE SKID BUFFER
+-----------------------------
+
+SAY
+- Left side: there is one register, and ready goes back to the sender through a flip-flop.
+- In clock 4 the receiver sets ready to 0. The sender sees that only in clock 5, so in clock 4 it
+  still sends D3. D3 overwrites D2, and D2 is lost.
+- Right side: the skid buffer has a second register. D2 stays in the data buffer, D3 goes to the
+  spare buffer. Only then does the sender see ready = 0.
+- After the stall, D2, D3 and D4 leave in consecutive clocks.
+- We simulated both circuits with the same traffic.
+
+IF ASKED
+- Why a register at all?
+  A direct connection works and loses nothing. But valid, data and ready then have to cross from one
+  side to the other in a single clock, which is slow in timing. So we register both directions. With
+  a registered ready, one word would be lost, and the spare buffer catches it.
+- What exactly loses the data?
+  The flip-flop on ready, not the data register.
+- Does AXI4 require the flip-flops?
+  No. AXI4 only forbids combinational paths from an input to an output. Taking the handshake outputs
+  from flip-flops is our own, stricter rule, for timing.
+- Full throughput compared with what?
+  With a register that has a registered ready and waits until it is empty (half rate). Not with a
+  direct wire.
+- Why no skid buffer on R and B?
+  There our master is the receiver, and it holds ready at 1.
+
+
+SLIDE 7: SYNCHRONOUS FIFO
+-------------------------
+
+SAY
+- Words stay in place in the memory, the two pointers move. Each word moves only once, into the output
+  register, when it is the oldest.
+- Latency is 1 clock when empty, because the word bypasses the memory.
+- When full, the sender waits. Nothing is lost.
+- Limit: a FIFO only smooths temporary differences. If the sender is faster on average, the FIFO fills
+  up and the sender has to wait.
+
+IF ASKED
+- Why 2 clocks without the bypass?
+  One edge writes the memory, the next edge moves the word to the output register.
+- When does writing resume after full?
+  One clock after a read, because ready is a flip-flop.
+- Is the skid buffer really a FIFO of depth 2?
+  In behaviour, yes. We ran both on the same random traffic for 50,000 clocks, and the outputs were
+  the same in every clock. The skid buffer is smaller.
+- Why these depths?
+  Read: 64 beats per stream. About 30 clocks of assumed latency plus a 16-beat burst is 46. The latency
+  still has to be measured on the board. Write data: 32 beats. Burst queues: 8 entries.
+
+
+SLIDE 8: DATA TRANSFER TO AND FROM DRAM
+---------------------------------------
+
+SAY
+- Read: the request goes out through the skid buffer (AR), the data comes back through the FIFO.
+- Write data goes the other way round: first the FIFO, then the skid buffer (W).
+- A read burst is issued only if the FIFO has room for all of its beats (credits).
+- A write burst is issued only when all of its beats are already in the FIFO, so the DRAM port never
+  waits for us in the middle of a burst.
+- Split rules: the master cuts every command, the engine does not know the rules.
+  Rule 1: never cross a 4 KB page. Rule 2: at most 16 beats.
+- Example, 40 beats: 4 beats to the page end, then 16 and 16 (limit), then 4 (rest).
+- Status: the v1 engine sends single-beat commands, so nothing is split yet. The example is for later
+  requesters that send bursts.
+
+IF ASKED
+- Why no skid buffer on R?
+  Because of the credits, RREADY stays 1. The R data is registered once and then goes to the FIFO.
+- Where does the 16-beat limit come from?
+  The ZedBoard port is AXI3. AXI4 allows up to 256.

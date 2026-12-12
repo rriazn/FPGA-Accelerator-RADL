@@ -42,40 +42,32 @@ architecture rtl of weight_rom is
     constant C_W_AW : positive := addr_bits(G_W_BYTES);
     constant C_B_AW : positive := addr_bits(G_B_WORDS);
 
-    function is_blank(s : string) return boolean is
-    begin
-        for i in s'range loop
-            if s(i) /= ' ' and s(i) /= HT and s(i) /= CR and s(i) /= LF then
-                return false;
-            end if;
-        end loop;
-        return true;
-    end function is_blank;
+    -- init loops stay under the 65536 iteration limit of Vivado synthesis
+    constant C_CHUNK : positive := 4096;
 
-    -- exactly G_W_BYTES non-empty lines, else elaboration fails (no silent ROM of zeros)
     impure function init_w return t_w_rom is
         file f : text;
         variable v_st : file_open_status;
         variable v_l : line;
         variable v_v : std_logic_vector(ACT_W - 1 downto 0);
         variable v_rom : t_w_rom := (others => (others => '0'));
-        variable v_i : natural := 0;
     begin
         file_open(v_st, f, G_W_INIT, read_mode);
         assert v_st = open_ok report "weight_rom: cannot open " & G_W_INIT severity failure;
-        while not endfile(f) loop
-            readline(f, v_l);
-            if not is_blank(v_l.all) then
-                assert v_i < G_W_BYTES report "weight_rom: " & G_W_INIT & " has more than "
-                    & integer'image(G_W_BYTES) & " lines" severity failure;
-                hread(v_l, v_v);
-                v_rom(v_i) := signed(v_v);
-                v_i := v_i + 1;
-            end if;
+        for blk in 0 to (G_W_BYTES - 1) / C_CHUNK loop
+            for j in 0 to C_CHUNK - 1 loop
+                if blk * C_CHUNK + j < G_W_BYTES then
+                    assert not endfile(f) report "weight_rom: " & G_W_INIT & " has fewer than "
+                        & integer'image(G_W_BYTES) & " lines" severity failure;
+                    readline(f, v_l);
+                    hread(v_l, v_v);
+                    v_rom(blk * C_CHUNK + j) := signed(v_v);
+                end if;
+            end loop;
         end loop;
+        assert endfile(f) report "weight_rom: " & G_W_INIT & " has more than "
+            & integer'image(G_W_BYTES) & " lines" severity failure;
         file_close(f);
-        assert v_i = G_W_BYTES report "weight_rom: " & G_W_INIT & " has " & integer'image(v_i)
-            & " lines, expected " & integer'image(G_W_BYTES) severity failure;
         return v_rom;
     end function init_w;
 
@@ -85,23 +77,19 @@ architecture rtl of weight_rom is
         variable v_l : line;
         variable v_v : std_logic_vector(ACC_W - 1 downto 0);
         variable v_rom : t_b_rom := (others => (others => '0'));
-        variable v_i : natural := 0;
     begin
         file_open(v_st, f, G_B_INIT, read_mode);
         assert v_st = open_ok report "weight_rom: cannot open " & G_B_INIT severity failure;
-        while not endfile(f) loop
+        for i in t_b_rom'range loop
+            assert not endfile(f) report "weight_rom: " & G_B_INIT & " has fewer than "
+                & integer'image(G_B_WORDS) & " lines" severity failure;
             readline(f, v_l);
-            if not is_blank(v_l.all) then
-                assert v_i < G_B_WORDS report "weight_rom: " & G_B_INIT & " has more than "
-                    & integer'image(G_B_WORDS) & " lines" severity failure;
-                hread(v_l, v_v);
-                v_rom(v_i) := signed(v_v);
-                v_i := v_i + 1;
-            end if;
+            hread(v_l, v_v);
+            v_rom(i) := signed(v_v);
         end loop;
+        assert endfile(f) report "weight_rom: " & G_B_INIT & " has more than "
+            & integer'image(G_B_WORDS) & " lines" severity failure;
         file_close(f);
-        assert v_i = G_B_WORDS report "weight_rom: " & G_B_INIT & " has " & integer'image(v_i)
-            & " lines, expected " & integer'image(G_B_WORDS) severity failure;
         return v_rom;
     end function init_b;
 

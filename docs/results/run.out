@@ -1,0 +1,23 @@
+nohup: ignoring input
+== conditions
+Wed Dec  2 12:30:42 UTC 2026
+Linux ultra96v2-2020-1 5.4.0-xilinx-v2020.1 #1 SMP Mon Mar 1 21:23:49 UTC 2021 aarch64 aarch64 aarch64 GNU/Linux
+gcc (GCC) 9.2.0
+cpus 4
+cpu3 scaling_governor: 
+cpu3 scaling_cur_freq: 
+cpu3 scaling_min_freq: 
+cpu3 scaling_max_freq: 
+cpu3 scaling_available_frequencies: 
+ 12:30:42 up 47 min,  1 user,  load average: 1.33, 1.09, 1.03
+06e325162f156f24ac6c0f3be51e4e1b  ../build/export/test_logits.bin
+708873e7d56fa31487d482c6b63be492  ../build/export/layers.txt
+== taskset -c 3 ./camus_naive_O0 ../build/export 1 
+frames 200 (1 x 200)
+accuracy 0.9550
+bit-exact vs test_logits.bin: yes (0 of 200 frames differ)
+latency ms: mean 7869.645  min 7850.699  max 7886.918
+frames over 33 ms deadline: 200
+wall time 1573.9 s, 0.1 frames/s
+exit code 0
+== taskset -c 3 ./camus_naive_O2 ../build/export 1 

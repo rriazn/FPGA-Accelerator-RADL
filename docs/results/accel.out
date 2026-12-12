@@ -1,0 +1,7 @@
+nohup: ignoring input
+frames 2, accelerator: board
+accuracy 1.0000
+bit-exact vs test_logits.bin: yes (0 of 2 frames differ)
+latency ms: mean 47272.492  min 47268.152  max 47276.832  (whole frame, ARM steps included)
+frames over 33 ms deadline: 2
+accelerator calls 18 (9.0 per frame), CYCLES 9404483994 (4702241997 per frame, clocks of the accelerator)

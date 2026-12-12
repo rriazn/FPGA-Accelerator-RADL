@@ -111,7 +111,7 @@ The v1 accelerator is on `main` (with the rewritten `addr_gen` and `layer_setup`
   - [ ] `pl_clk0` **100 MHz**, the clock the board already gives (A1)
 - [ ] Add the module reference `conv_accel_bd`, a Processor System Reset and two AXI SmartConnects (1 slave, 1 master each). `M_AXI_HPM0_LPD` to SmartConnect 0 to `s_axi`; `m_axi` to SmartConnect 1 to `S_AXI_HP0_FPD`.
 - [ ] **One clock net** `pl_clk0` to `maxihpm0_lpd_aclk`, `saxihp0_fpd_aclk`, `aclk`, both SmartConnects and `slowest_sync_clk`. `pl_resetn0` to `ext_reset_in`; `peripheral_aresetn` to `aresetn` and both SmartConnects.
-- [ ] Address Editor, *Auto Assign*: write down the `s_axi` base (expected `0x8000_0000`, the `--regs` value) and check that `m_axi` sees `HP0_DDR_LOW` at `0x0000_0000` (2 GB).
+- [ ] Address Editor, *Auto Assign*: write down the `s_axi` base (expected `0x8000_0000`, the `--regs` value, confirmed true) and check that `m_axi` sees `HP0_DDR_LOW` at `0x0000_0000`, yes (2 GB).
 - [ ] *Validate Design* without errors (read the warnings about clock association, `FREQ_HZ`, ID width, and the 32-bit master address on the 49-bit port), *Create HDL Wrapper*, synthesis, implementation, bitstream.
 - [ ] **Timing Summary** (the report file under *Reports*, not an open window): the period of `clk_pl_0` is 10 ns and WNS >= 0. On the ZedBoard the PS block once generated a 100 ns constraint whatever was requested ([vivado-block-design.md section 5](../plans/vivado-block-design.md)), so check the period, not only WNS.
 - [ ] **If it does not close at 100 MHz (open decision, proposal):** the ZedBoard build ran at about 66.7 MHz without a timing check, and the ZU3EG fabric is faster, so 100 MHz may close, but this is not known. If it does not:
@@ -178,7 +178,7 @@ sudo nohup ./camus_accel ../build/export 2 $OPT > accel.out 2>&1 &
 ## C. Results sheet
 
 ```
-date / who :
+date / who : naive 2026-12-02, v1 2026-12-09 / who not recorded
 board : Ultra96-V2 rev ... (device tree says "Avnet Ultra96 Rev1")
 OS image / kernel : PetaLinux 2020.1, 5.4.0-xilinx-v2020.1
 root fs : SD card, ext4 (/dev/mmcblk0p2)
@@ -198,17 +198,19 @@ O2 quick check, 10 frames, core 3 (2026-12-02, results_ultra96v2-2020-1_20261202
 O2 single frame (2026-12-02): bit-exact, 645.004 ms
 open: -O0 not measured, 200-frame runs not done (SSH over the board's Wi-Fi kept disconnecting)
 -- v1 --
-Vivado version, part :
-pl_clk0 requested / WNS :
-DSP / BRAM / LUT :
-s_axi base (--regs) :
+date / who of the v1 run : 2026-12-09 / who not recorded
+Vivado version, part : not recorded
+pl_clk0 requested / WNS : not recorded (100 MHz presumably, no -3 error on any layer)
+DSP / BRAM / LUT : not recorded
+s_axi base (--regs) : 0x80000000 (as passed in OPT, not compared with the Address Editor again)
 load method : fpgautil
-old PL drivers unbound :
-pl0 clock while running :
-accel_probe CYCLES a..e :
-accel_golden : which layers bit-exact
-camus_accel : frames, bit-exact, s per frame, clocks per frame
-notes :
+old PL drivers unbound : yes, a0010000.serial, a0020000.serial, a0030000.gpio, a0040000.gpio, a0050000.gpio; a0000000.axi_bram_ctrl, a0060000 and a0070000 (PWM_w_Int) and a0080000 (system management wizard) had no driver; no SSH freeze after the load
+pl0 clock while running : not read back; about 99.5 MHz derived from clocks per frame / s per frame
+accel_probe CYCLES a..e : all checks pass; CYCLES not recorded
+accel_golden : bit-exact on b3sc, b2sc, stem, b1c1, b1c2, b2c1, b2c2, b3c1, b3c2
+camus_accel : 2 frames, accuracy 1.0000, bit-exact (0 of 2 differ), 47.272 s per frame (min 47.268, max 47.277), 4,702,241,997 clocks per frame, 18 accelerator calls (9 per frame), 2 of 2 over 33 ms
+derived : 37,381,120 MACs per frame, so about 125.8 clocks per MAC (whole frame, ARM steps included, about 0.25 s of 47.27 s); the ZedBoard needed 33.8 s at about 66.7 MHz, so about 60 clocks per MAC
+notes : the first camus_accel run had an empty OPT and ran the software stand-in (accelerator: stand-in, 1010 ms per frame), so it is not a board result; the board result needs "accelerator: board" in accel.out. Why v1 needs about twice the clocks per MAC of the ZedBoard is not measured (guess: DDR latency through HP0 costs more clocks at 100 MHz). Fan check, dmesg after the load and the outputs copied to docs/results are not recorded.
 ```
 
 ## D. Quick fixes

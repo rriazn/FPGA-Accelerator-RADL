@@ -8,6 +8,9 @@
 -- the soft reset pulse of axi_lite_regs is not wired: the masters have no drain logic yet (technical debt TD-3 in
 -- docs/plans/axi-ddr-master.md), so a soft reset would leave bursts in flight; it only clears done and error in the registers
 -- the master port widths come from camus_pkg (BOARD), the AXI ID width must match the PS HP port or be narrower
+-- Author: Olimjon Mirzayusupov (input buffer): G_XBUF and G_XBUF_BYTES go to conv_engine_v2 (task 4.1, option A,
+-- docs/plans/input-buffers.md); G_RD_FIFO_BEATS is the read credit pool, 128 beats keep the fill bursts going
+-- against the HP port latency
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -23,7 +26,10 @@ entity conv_accel_top is
         G_W_INIT : string := ""; -- v2: path of w_rom.mem
         G_B_INIT : string := ""; -- v2: path of b_rom.mem
         G_W_BYTES : positive := 1; -- v2: W_ROM_BYTES
-        G_B_WORDS : positive := 1 -- v2: B_ROM_WORDS
+        G_B_WORDS : positive := 1; -- v2: B_ROM_WORDS
+        G_XBUF : boolean := false; -- v2: input buffer, ignored for v1
+        G_XBUF_BYTES : positive := 262144; -- v2: input buffer capacity, a power of two
+        G_RD_FIFO_BEATS : positive := 128 -- read response fifo of the master, also its credit pool
     );
     port (
         aclk : in std_logic;
@@ -151,7 +157,8 @@ begin
         u_engine : entity work.conv_engine_v2
             generic map (
                 G_FIFO_DEPTH => G_FIFO_DEPTH,
-                G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS
+                G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS,
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES
             )
             port map (
                 i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -173,7 +180,8 @@ begin
         generic map (
             G_N_RD => 1,
             G_ID_W => G_ID_W,
-            G_DATA_W => AXI_DATA_W
+            G_DATA_W => AXI_DATA_W,
+            G_RD_FIFO_BEATS => G_RD_FIFO_BEATS
         )
         port map (
             i_clk => aclk, i_rst => s_rst,

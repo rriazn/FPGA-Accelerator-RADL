@@ -34,6 +34,7 @@ Companion to `architecture-spec.md` (behavior, layout, registers), `architecture
 | `conv_engine_v2` | `conv_engine_v2.vhd` | v2 | 4.1 | Core |
 | `conv_accel_top` | `../conv_accel_top.vhd` | v1, target | 2.3 | Core, Sys |
 | `weight_rom` | `weight_rom.vhd` | v2 | 4.1 | Core |
+| `input_buf` | `input_buf.vhd` | v2 with `G_XBUF` | 4.1 | Core |
 | `weight_store` | `weight_store.vhd` | target (4.3) | 4.1 | Core |
 | `weight_loader` | `weight_loader.vhd` | target (4.3) | 4.1 | Core |
 | `line_buffer` | `line_buffer.vhd` | target | 4.1 | Core |
@@ -121,7 +122,10 @@ entity conv_accel_top is
     G_FIFO_DEPTH : natural := 8; -- result fifo of the engine
     G_ENGINE : natural range 1 to 2 := 1; -- 1 = conv_engine_v1 (weights in DDR), 2 = conv_engine_v2 (weights in ROM)
     G_W_INIT, G_B_INIT : string := ""; -- v2: paths of w_rom.mem and b_rom.mem
-    G_W_BYTES, G_B_WORDS : positive := 1 -- v2: W_ROM_BYTES and B_ROM_WORDS of quant_pkg
+    G_W_BYTES, G_B_WORDS : positive := 1; -- v2: W_ROM_BYTES and B_ROM_WORDS of quant_pkg
+    G_XBUF : boolean := false; -- v2: input buffer (input_buf), see conv_engine_v2
+    G_XBUF_BYTES : positive := 262144; -- v2: input buffer capacity, a power of two
+    G_RD_FIFO_BEATS : positive := 128 -- read response fifo and credit pool of axi_ddr_master
   );
   port (
     aclk, aresetn : in std_logic; -- AXI names, the active-low reset is inverted once inside
@@ -320,6 +324,15 @@ end entity;
 - **Padding fast path:** in `R_IDLE` a term with `o_term_valid = 1` and `o_x_rd = 0` gets `i_ce` at once (if the result fifo allows). That term can be the bias term of an output element, the ROM is enabled by the same `i_ce`, so the bias is still read.
 - **Range error (proposal):** at a clock with `i_ce = 1` and `o_term_valid = 1`, `s_err` is set if `o_w_addr >= G_W_BYTES`, or if `o_b_rd = 1` and the bias address is not word aligned or `>= 4 * G_B_WORDS`. The ROM reads 0 there, the layer runs to the end and `o_error` comes with `o_done`, as for a bus error in v1.
 - **Write side, result fifo, done, cycle count:** unchanged.
+- **Input buffer, `G_XBUF = true`** (option A of 4.1, plan: [input-buffers.md](input-buffers.md)). Generics `G_XBUF : boolean := false` and `G_XBUF_BYTES : positive := 262144`; with `G_XBUF = false` the engine is the one above, cycle for cycle.
+  - At start the engine latches `i_cfg` and sizes the input in states `X_HW`, `X_HWL`, `X_SUM`: ceil(c / in_lanes) · in_lanes · h · w bytes, one channel block per clock, no division.
+  - If the input fits `G_XBUF_BYTES` and `in_base` is beat aligned, the layer runs from `input_buf`:
+    - in `X_GO` the core starts with the latched config and `in_base = 0`, so its x addresses are buffer offsets;
+    - in `X_RUN` the fill reads ceil(bytes / beat) beats from `in_base` in commands of up to 256 beats, written in order into the buffer;
+    - the core gets `i_ce = 1` whenever the result fifo has room, once the last beat is in. `input_buf` takes the core's `o_x_addr` with the same `i_ce` as `weight_rom`, so x, w and bias of a term arrive together.
+  - Otherwise (**DDR fallback**) the layer runs with the per-term x reads above. The core start is still delayed by the sizing clocks.
+  - A read error during the fill sets the error flag like any bus error.
+  - Tested by `tb_conv_engine_v1`, `tb_conv_engine_axi` and `tb_conv_accel_top` with `-gG_ENGINE=2 -gG_XBUF=true`: the fill beats and bursts are counted, and the fallback is forced with `-gG_XBUF_BYTES=64` or `-gG_IN_OFF=3`.
 
 ---
 
@@ -349,6 +362,33 @@ end entity;
 ```
 
 One clock read latency, no reset. The full 32 bit address is compared with the size before any `to_integer`, so addresses near 2^32 read 0 and do not abort the simulation. The init functions read exactly `G_W_BYTES` and `G_B_WORDS` non-empty lines with `hread` and fail at elaboration on a missing file or a different line count, so a wrong path never gives a ROM of zeros. Both arrays carry `rom_style = "block"`; whether Vivado finds a bare file name and keeps `hread` is checked in task 7 of the plan. The address of a layer is its offset from `rom_map.txt` (W_BASE and B_BASE of v2). The ROM is byte wide for v2; the banked layout for 4.2/4.3 is `weight_store` below.
+
+### `input_buf` (4.1, option A)
+
+On-chip copy of one layer's whole input map (plan: [input-buffers.md](input-buffers.md)). It is a simple dual-port RAM of beats: the fill writes one beat per clock, and the core reads one byte with the same contract as `weight_rom`. File `input_buf.vhd`, testbench `vhdl/tests/unit/compute-engine/tb_input_buf.vhd`.
+
+```vhdl
+entity input_buf is
+  generic (
+    G_BYTES : positive; -- capacity, a power of two of at least one beat
+    G_DATA_W : positive := AXI_DATA_W -- one beat
+  );
+  port (
+    i_clk : in std_logic;
+    i_wr_en : in std_logic;
+    i_wr_idx : in unsigned(AXI_ADDR_W-1 downto 0); -- beat index
+    i_wr_data : in std_logic_vector(G_DATA_W-1 downto 0);
+    i_rd_en : in std_logic; -- 1 samples the address, 0 holds the output
+    i_rd_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset
+    o_rd_data : out act_t -- clock after i_rd_en, 0 if i_rd_addr >= G_BYTES
+  );
+end entity;
+```
+
+- **Timing:** one clock read latency, no reset.
+- **Out-of-range reads:** the beat index uses only the low address bits, so the array is never indexed out of range. The full address is compared with `G_BYTES` before any `to_integer`, and padding addresses, which wrap high, read 0.
+- **Byte select:** a loop with constant slice bounds, as in `conv_engine_v1`.
+- **Inference:** `ram_style = "block"`. At 256 KB it needs 64 BRAM36 (*estimate*: 16,384 × 128 bit on the Ultra96, 32,768 × 64 bit on the ZedBoard). Not synthesized yet.
 
 ### `weight_store` (4.1, target design 4.3, not used by v2)
 
@@ -572,7 +612,7 @@ camus_pkg ─┬─ layer_setup ─ loop_nest ─ addr_gen ─┐
            ├─ axi_master_rd/wr ───────────────────┤
            └─ mac_int8 ───────────────────────────┘
 
-v1 working ─ weight_store + weight_loader + line_buffer (4.1) ─ window_gen + pe_lane (4.2)
+v1 working ─ weight_rom + input_buf in conv_engine_v2 (4.1, built) ─ window_gen + pe_lane (4.2)
            ─ pe_array + layer_sequencer (4.3) ─ pipelining (4.4)
            ─ requant + skip_reader + writeback FUSED (4.6)
 ```

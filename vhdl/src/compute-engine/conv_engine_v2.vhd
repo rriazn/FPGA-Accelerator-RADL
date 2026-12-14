@@ -5,6 +5,12 @@
 -- a padding term needs no read at all and gets i_ce at once
 -- an offset outside the ROMs (or a misaligned bias offset) sets the error flag, the layer runs to the end
 -- write side, fifo, done and error as in v1: o_done after the last write response, o_error is a pulse together with it
+-- Author: Olimjon Mirzayusupov (input buffer G_XBUF, task 4.1 option A, docs/plans/input-buffers.md)
+-- G_XBUF = true: at start the input size ceil(c / in_lanes) * in_lanes * h * w is summed, one channel block per clock;
+-- if it fits G_XBUF_BYTES and in_base is beat aligned, the input is read into input_buf with commands of up to 256 beats,
+-- the core gets i_cfg with in_base = 0 so its x addresses are buffer offsets, and it runs one term per clock once the
+-- fill is done; otherwise (DDR fallback) the layer runs as without G_XBUF, one x read per term
+-- G_XBUF = false: the engine as above, cycle for cycle
 library ieee;
 use ieee.numeric_std.all;
 use ieee.std_logic_1164.all;
@@ -17,7 +23,9 @@ entity conv_engine_v2 is
         G_W_INIT : string; -- path of w_rom.mem
         G_B_INIT : string; -- path of b_rom.mem
         G_W_BYTES : positive; -- W_ROM_BYTES
-        G_B_WORDS : positive -- B_ROM_WORDS
+        G_B_WORDS : positive; -- B_ROM_WORDS
+        G_XBUF : boolean := false; -- true: input buffer (input_buf), see above
+        G_XBUF_BYTES : positive := 262144 -- input_buf capacity, a power of two; a larger input falls back to per-term reads
     );
     port (
         i_clk, i_rst : in std_logic;
@@ -64,8 +72,11 @@ architecture rtl of conv_engine_v2 is
 
     constant C_BEAT_BYTES : natural := AXI_DATA_W / 8;
     constant C_OFF_W : natural := log2c(C_BEAT_BYTES); -- address bits inside a beat
+    constant C_MAX_CMD : natural := 256; -- beats per fill command, the most axi_master_rd takes
 
     type rstate_t is (R_IDLE, R_X_CMD, R_X_RSP, R_GO);
+    -- input buffer: sizing at start, then the core start and the fill
+    type xstate_t is (X_IDLE, X_HW, X_HWL, X_SUM, X_GO, X_RUN);
     type wstate_t is (W_IDLE, W_SEND, W_RSP);
     type addr_fifo_t is array (0 to G_FIFO_DEPTH-1) of unsigned(AXI_ADDR_W-1 downto 0);
     type data_fifo_t is array (0 to G_FIFO_DEPTH-1) of acc_t;
@@ -86,6 +97,8 @@ architecture rtl of conv_engine_v2 is
 
     -- core
     signal s_ce : std_logic;
+    signal s_core_cfg : layer_cfg_t;
+    signal s_x_core : act_t;
     signal s_core_busy, s_core_done, s_term_valid, s_x_rd, s_b_rd, s_out_we, s_core_start : std_logic;
     signal s_x_addr, s_w_addr, s_b_addr, s_out_addr : unsigned(AXI_ADDR_W-1 downto 0);
     signal s_out_data : acc_t;
@@ -97,6 +110,19 @@ architecture rtl of conv_engine_v2 is
     signal s_rstate : rstate_t := R_IDLE;
     signal s_x_addr_q : unsigned(AXI_ADDR_W-1 downto 0);
     signal s_x_f : act_t := (others => '0');
+
+    -- input buffer (G_XBUF): latched config, size, fill counters
+    signal s_xstate : xstate_t := X_IDLE;
+    signal s_cfg_q : layer_cfg_t;
+    signal s_hw : unsigned(31 downto 0) := (others => '0');
+    signal s_hwl, s_bytes : unsigned(39 downto 0) := (others => '0');
+    signal s_rem : natural range 0 to 2**16 - 1 := 0; -- input channels not yet counted
+    signal s_use_buf : std_logic := '0'; -- this layer runs from input_buf
+    signal s_fill_done : std_logic := '0';
+    signal s_req_addr, s_req_left, s_fill_n : unsigned(31 downto 0) := (others => '0'); -- next command, beats not yet asked for
+    signal s_rsp_left, s_wr_idx : unsigned(31 downto 0) := (others => '0'); -- beats not yet received, next buffer beat
+    signal s_buf_we : std_logic;
+    signal s_buf_x : act_t := (others => '0');
 
     -- result fifo and write side
     signal s_f_addr : addr_fifo_t;
@@ -120,11 +146,11 @@ begin
 
     u_core : entity work.conv_core_v1
         port map (
-            i_clk => i_clk, i_rst => i_rst, i_ce => s_ce, i_cfg => i_cfg, i_start => s_core_start,
+            i_clk => i_clk, i_rst => i_rst, i_ce => s_ce, i_cfg => s_core_cfg, i_start => s_core_start,
             o_busy => s_core_busy, o_done => s_core_done, o_cycles => open,
             o_term_valid => s_term_valid, o_x_addr => s_x_addr, o_w_addr => s_w_addr, o_b_addr => s_b_addr,
             o_x_rd => s_x_rd, o_b_rd => s_b_rd,
-            i_x_data => s_x_data, i_w_data => s_w_data, i_b_data => s_b_data,
+            i_x_data => s_x_core, i_w_data => s_w_data, i_b_data => s_b_data,
             o_out_we => s_out_we, o_out_addr => s_out_addr, o_out_data => s_out_data
         );
 
@@ -136,20 +162,52 @@ begin
             o_w_data => s_w_data, o_b_data => s_b_data
         );
 
-    s_core_start <= i_start and not s_busy;
+    -- Author: Olimjon Mirzayusupov (input buffer): without G_XBUF the core starts with i_start and sees i_cfg as before
+    gen_direct : if not G_XBUF generate
+        s_core_cfg <= i_cfg;
+        s_core_start <= i_start and not s_busy;
+    end generate gen_direct;
+
+    -- with G_XBUF the core starts after the sizing (X_GO); from the buffer its input base is 0
+    gen_xbuf : if G_XBUF generate
+        process(s_cfg_q, s_use_buf)
+            variable v : layer_cfg_t;
+        begin
+            v := s_cfg_q;
+            if s_use_buf = '1' then
+                v.in_base := (others => '0');
+            end if;
+            s_core_cfg <= v;
+        end process;
+        s_core_start <= '1' when s_xstate = X_GO else '0';
+
+        -- the fill writes the response beats in order; the core reads with the same ce as the ROM
+        s_buf_we <= '1' when s_use_buf = '1' and s_xstate = X_RUN and i_rd_rsp_valid = '1' else '0';
+        u_xbuf : entity work.input_buf
+            generic map (G_BYTES => G_XBUF_BYTES, G_DATA_W => AXI_DATA_W)
+            port map (
+                i_clk => i_clk, i_wr_en => s_buf_we, i_wr_idx => s_wr_idx, i_wr_data => i_rd_rsp_data,
+                i_rd_en => s_ce, i_rd_addr => s_x_addr, o_rd_data => s_buf_x
+            );
+    end generate gen_xbuf;
+
+    s_x_core <= s_buf_x when s_use_buf = '1' else s_x_data;
 
     -- Up to 2 results are in flight (one strobe now, one from this ce), so 3 free places are kept in reserve
     s_fifo_ok <= '1' when s_f_cnt <= G_FIFO_DEPTH - 3 else '0';
 
     -- the core only moves when the data of its term is here (R_GO), when the term needs no read (padding) or while it
     -- has no term (idle, flush)
-    s_ce <= s_fifo_ok when (s_rstate = R_IDLE and (s_term_valid = '0' or s_x_rd = '0')) or s_rstate = R_GO else '0';
+    -- from the buffer (s_use_buf) it moves every clock once the fill is done
+    s_ce <= s_fifo_ok and s_fill_done when s_use_buf = '1' else
+            s_fifo_ok when (s_rstate = R_IDLE and (s_term_valid = '0' or s_x_rd = '0')) or s_rstate = R_GO else '0';
 
-    -- read commands, x only
-    o_rd_cmd_valid <= '1' when s_rstate = R_X_CMD else '0';
-    o_rd_cmd_addr <= align(s_x_addr_q);
-    o_rd_cmd_len <= (others => '0');
-    o_rd_rsp_ready <= '1' when s_rstate = R_X_RSP else '0';
+    -- read commands: the fill (whole input, up to 256 beats each) or x per term
+    s_fill_n <= s_req_left when s_req_left < C_MAX_CMD else to_unsigned(C_MAX_CMD, 32);
+    o_rd_cmd_valid <= '1' when (s_use_buf = '1' and s_xstate = X_RUN and s_req_left /= 0) or s_rstate = R_X_CMD else '0';
+    o_rd_cmd_addr <= s_req_addr when s_use_buf = '1' else align(s_x_addr_q);
+    o_rd_cmd_len <= resize(s_fill_n - 1, 8) when s_use_buf = '1' else (others => '0');
+    o_rd_rsp_ready <= '1' when s_use_buf = '1' or s_rstate = R_X_RSP else '0';
 
     -- write command and data, the int32 goes to its lane of the beat
     o_wr_cmd_valid <= '1' when s_wstate = W_SEND and s_aw_sent = '0' else '0';
@@ -188,7 +246,8 @@ begin
             case s_rstate is
                 when R_IDLE =>
                     -- a term without an input read (padding) is taken by s_ce above, no state change
-                    if s_term_valid = '1' and s_x_rd = '1' then
+                    -- from the buffer no term needs a read
+                    if s_term_valid = '1' and s_x_rd = '1' and s_use_buf = '0' then
                         s_x_addr_q <= s_x_addr;
                         s_rstate <= R_X_CMD;
                     end if;
@@ -209,6 +268,69 @@ begin
                         s_rstate <= R_IDLE;
                     end if;
             end case;
+
+            -- Author: Olimjon Mirzayusupov (input buffer): sizing, core start and fill, only with G_XBUF
+            if G_XBUF then
+                case s_xstate is
+                    when X_IDLE =>
+                        if i_start = '1' and s_busy = '0' then
+                            s_cfg_q <= i_cfg;
+                            s_use_buf <= '0';
+                            s_xstate <= X_HW;
+                        end if;
+                    when X_HW =>
+                        s_hw <= to_unsigned(s_cfg_q.h, 16) * to_unsigned(s_cfg_q.w, 16);
+                        s_xstate <= X_HWL;
+                    when X_HWL =>
+                        s_hwl <= resize(s_hw * to_unsigned(s_cfg_q.in_lanes, 5), 40);
+                        s_bytes <= (others => '0');
+                        s_rem <= s_cfg_q.c;
+                        s_xstate <= X_SUM;
+                    when X_SUM =>
+                        -- one channel block per clock, no division; stops early once the size is too big
+                        if s_rem > 0 and s_bytes <= G_XBUF_BYTES then
+                            s_bytes <= s_bytes + s_hwl;
+                            if s_rem > s_cfg_q.in_lanes then
+                                s_rem <= s_rem - s_cfg_q.in_lanes;
+                            else
+                                s_rem <= 0;
+                            end if;
+                        else
+                            if s_bytes <= G_XBUF_BYTES and s_cfg_q.in_base(C_OFF_W-1 downto 0) = 0 then
+                                s_use_buf <= '1';
+                            end if;
+                            s_xstate <= X_GO;
+                        end if;
+                    when X_GO =>
+                        -- the core latches s_core_cfg at this edge; the fill asks for ceil(bytes / beat) beats
+                        s_req_addr <= s_cfg_q.in_base;
+                        s_req_left <= (others => '0');
+                        s_rsp_left <= (others => '0');
+                        s_wr_idx <= (others => '0');
+                        s_fill_done <= '1';
+                        if s_use_buf = '1' and s_bytes /= 0 then
+                            s_req_left <= resize(shift_right(s_bytes + (C_BEAT_BYTES - 1), C_OFF_W), 32);
+                            s_rsp_left <= resize(shift_right(s_bytes + (C_BEAT_BYTES - 1), C_OFF_W), 32);
+                            s_fill_done <= '0';
+                        end if;
+                        s_xstate <= X_RUN;
+                    when X_RUN =>
+                        -- the core waits with ce = 0 until the last beat is in the buffer
+                        if s_use_buf = '1' and s_req_left /= 0 and i_rd_cmd_ready = '1' then
+                            s_req_addr <= s_req_addr + shift_left(s_fill_n, C_OFF_W);
+                            s_req_left <= s_req_left - s_fill_n;
+                        end if;
+                        if s_use_buf = '1' and i_rd_rsp_valid = '1' then
+                            assert s_rsp_left /= 0 report "conv_engine_v2: read response without a fill command" severity failure;
+                            s_wr_idx <= s_wr_idx + 1;
+                            s_rsp_left <= s_rsp_left - 1;
+                            s_err <= s_err or i_rd_rsp_error;
+                            if s_rsp_left = 1 then
+                                s_fill_done <= '1';
+                            end if;
+                        end if;
+                end case;
+            end if;
 
             -- write side: results of the core into the fifo, one entry at a time to the master
             v_push := s_out_we = '1';
@@ -283,6 +405,7 @@ begin
                     s_core_done_seen <= '0';
                     o_done <= '1';
                     o_error <= s_err;
+                    s_xstate <= X_IDLE; -- Author: Olimjon Mirzayusupov (input buffer), ready for the next start
                 end if;
             end if;
 
@@ -299,6 +422,11 @@ begin
                 s_err <= '0';
                 o_done <= '0';
                 o_error <= '0';
+                s_xstate <= X_IDLE;
+                s_use_buf <= '0';
+                s_fill_done <= '0';
+                s_req_left <= (others => '0');
+                s_rsp_left <= (others => '0');
             end if;
         end if;
     end process;

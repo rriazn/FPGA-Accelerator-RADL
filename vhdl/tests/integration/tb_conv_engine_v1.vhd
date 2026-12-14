@@ -9,11 +9,16 @@
 -- tiny_e with a large G_MAX_WLAT and a small G_FIFO checks that i_ce is held back before the result fifo overflows
 -- checks: every result word written once with the right bytes, nothing else written, read counts (x only at
 -- non-padding positions, bias once per output element), protocol rules, o_done after the last write, o_error, second run
+-- Author: Olimjon Mirzayusupov (input buffer): G_XBUF = true builds conv_engine_v2 with input_buf of G_XBUF_BYTES; when the
+-- input fits and its base is beat aligned the model must see one sequential fill of ceil(bytes / beat) beats in commands
+-- of up to 256 beats and no other x read, otherwise (G_XBUF_BYTES too small, or G_IN_OFF not beat aligned) the per-term
+-- x reads of v2 (DDR fallback); G_IN_OFF moves the input base by that many bytes
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd tests/integration/tb_conv_engine_v1.vhd
 -- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=tiny_b
 -- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=1
 -- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=b3sc -gG_FRAME=f000 -gG_RUNS=1
+-- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -37,13 +42,17 @@ entity tb_conv_engine_v1 is
         G_READY : natural := 70; -- chance in percent that a ready is high in a clock
         G_ERR_RD : natural := 0; -- this read response has an error in run 1 (0 = none)
         G_ERR_WR : natural := 0; -- this write response has an error in run 1 (0 = none)
-        G_FIFO : positive := 8
+        G_FIFO : positive := 8;
+        G_XBUF : boolean := false; -- v2 with the input buffer
+        G_XBUF_BYTES : positive := 262144; -- its capacity, a power of two
+        G_IN_OFF : natural := 0 -- input base offset in bytes, not beat aligned means DDR fallback
     );
 end entity tb_conv_engine_v1;
 
 architecture sim of tb_conv_engine_v1 is
     constant C_PERIOD : time := 5 ns; -- 200 MHz
     constant C_IN_BASE : natural := 16#10000000#;
+    constant C_IN_ADDR : natural := C_IN_BASE + G_IN_OFF; -- in_base of the layer
     constant C_W_BASE : natural := 16#20000000#;
     constant C_B_BASE : natural := 16#30000000#;
     constant C_OUT_BASE : natural := 16#40000000#;
@@ -121,11 +130,25 @@ architecture sim of tb_conv_engine_v1 is
     end function count_inside;
     constant C_X_READS : natural := C_SHAPE.k * C_SHAPE.c * count_inside;
 
+    -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the model must see
+    constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
+    constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES and C_IN_ADDR mod C_BEAT = 0;
+    constant C_FILL_BEATS : natural := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+
+    function x_beats_exp return natural is
+    begin
+        if C_USE_BUF then
+            return C_FILL_BEATS;
+        end if;
+        return C_X_READS;
+    end function x_beats_exp;
+    constant C_X_EXP : natural := x_beats_exp;
+
     signal s_clk, s_rst, s_start : std_logic := '0';
     signal s_cfg : layer_cfg_t := (
         c => 1, k => 1, h => 1, w => 1, fy => 1, fx => 1, stride => 1, pad => 0,
         in_lanes => 16, out_lanes => 16,
-        in_base => to_unsigned(C_IN_BASE, AXI_ADDR_W), w_base => to_unsigned(C_W_BASE, AXI_ADDR_W),
+        in_base => to_unsigned(C_IN_ADDR, AXI_ADDR_W), w_base => to_unsigned(C_W_BASE, AXI_ADDR_W),
         b_base => to_unsigned(C_B_BASE, AXI_ADDR_W), out_base => to_unsigned(C_OUT_BASE, AXI_ADDR_W));
     signal s_busy, s_done, s_error : std_logic;
     signal s_cycles : unsigned(31 downto 0);
@@ -181,7 +204,8 @@ begin
             generic map (
                 G_FIFO_DEPTH => G_FIFO,
                 G_W_INIT => G_EXPORT & "/w_rom.mem", G_B_INIT => G_EXPORT & "/b_rom.mem",
-                G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS
+                G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS,
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES
             )
             port map (
                 i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -218,6 +242,8 @@ begin
         variable v_rphase, v_rwait : natural := 0;
         variable v_rd_addr : natural := 0;
         variable v_rd_count, v_rd_x, v_rd_w, v_rd_b : natural := 0;
+        variable v_rd_nb, v_rd_i : natural := 0; -- beats of the current command, beat being answered
+        variable v_fill_next : natural := 0; -- address the next fill command must start at
         variable v_rd_inject : boolean := false;
         variable v_beat : std_logic_vector(AXI_DATA_W-1 downto 0);
         -- write model
@@ -293,8 +319,8 @@ begin
             variable v_lane : natural;
             variable v_w : acc_t;
         begin
-            if a >= C_IN_BASE and a - C_IN_BASE < v_n_x then
-                return std_logic_vector(v_x_mem(a - C_IN_BASE));
+            if a >= C_IN_ADDR and a - C_IN_ADDR < v_n_x then
+                return std_logic_vector(v_x_mem(a - C_IN_ADDR));
             elsif a >= C_W_BASE and a - C_W_BASE < v_n_w then
                 return std_logic_vector(v_w_mem(a - C_W_BASE));
             elsif a >= C_B_BASE and a - C_B_BASE < 4 * v_n_b then
@@ -324,14 +350,17 @@ begin
             v_p_rd_v := s_rd_cmd_valid; v_p_rd_r := s_rd_cmd_ready; v_p_rd_a := s_rd_cmd_addr;
             v_p_wc_v := s_wr_cmd_valid; v_p_wc_r := s_wr_cmd_ready; v_p_wc_a := s_wr_cmd_addr;
             v_p_wd_v := s_wr_data_valid; v_p_wd_r := s_wr_data_ready; v_p_wd := s_wr_data; v_p_wstrb := s_wr_strb;
-            assert s_rd_cmd_len = 0 and s_wr_cmd_len = 0 report "v1 only issues single beat commands" severity failure;
+            assert (s_rd_cmd_valid = '0' or s_rd_cmd_len = 0 or C_USE_BUF) and s_wr_cmd_len = 0
+                report "only the fill of the input buffer issues multi beat commands" severity failure;
             assert s_wr_last = '1' or s_wr_data_valid = '0' report "wlast is not set on a single beat" severity failure;
 
-            -- read channel: one command at a time, the response waits until it is accepted
+            -- read channel: one command at a time, its beats one by one after a random latency each
             case v_rphase is
                 when 0 =>
                     if s_rd_cmd_valid = '1' and s_rd_cmd_ready = '1' then
                         v_rd_addr := to_integer(s_rd_cmd_addr);
+                        v_rd_nb := to_integer(s_rd_cmd_len) + 1;
+                        v_rd_i := 0;
                         assert v_rd_addr mod C_BEAT = 0 report "read address is not beat aligned" severity failure;
                         v_rd_count := v_rd_count + 1;
                         if v_rd_addr >= C_OUT_BASE then
@@ -347,14 +376,16 @@ begin
                             end if;
                             v_rd_w := v_rd_w + 1;
                         elsif v_rd_addr >= C_IN_BASE then
-                            v_rd_x := v_rd_x + 1;
+                            v_rd_x := v_rd_x + v_rd_nb;
+                            if C_USE_BUF then
+                                check(v_rd_addr = v_fill_next, "fill command at " & integer'image(v_rd_addr)
+                                      & ", expected " & integer'image(v_fill_next));
+                                v_fill_next := v_rd_addr + v_rd_nb * C_BEAT;
+                            end if;
                         else
                             fail("read below the input region");
                         end if;
                         v_rd_inject := v_run = 1 and G_ERR_RD > 0 and v_rd_count = G_ERR_RD;
-                        for i in 0 to C_BEAT - 1 loop
-                            v_beat(8 * i + 7 downto 8 * i) := rd_byte(v_rd_addr + i);
-                        end loop;
                         v_rphase := 1;
                         v_rwait := rnd(0, G_MAX_LAT);
                         s_rd_cmd_ready <= '0';
@@ -363,9 +394,16 @@ begin
                     end if;
                 when 1 =>
                     if v_rwait = 0 then
+                        for i in 0 to C_BEAT - 1 loop
+                            v_beat(8 * i + 7 downto 8 * i) := rd_byte(v_rd_addr + v_rd_i * C_BEAT + i);
+                        end loop;
                         s_rd_rsp_valid <= '1';
                         s_rd_rsp_data <= v_beat;
-                        s_rd_rsp_last <= '1';
+                        if v_rd_i = v_rd_nb - 1 then
+                            s_rd_rsp_last <= '1';
+                        else
+                            s_rd_rsp_last <= '0';
+                        end if;
                         if v_rd_inject then
                             s_rd_rsp_error <= '1';
                         end if;
@@ -378,7 +416,13 @@ begin
                         s_rd_rsp_valid <= '0';
                         s_rd_rsp_error <= '0';
                         s_rd_rsp_data <= (others => 'X');
-                        v_rphase := 0;
+                        v_rd_i := v_rd_i + 1;
+                        if v_rd_i = v_rd_nb then
+                            v_rphase := 0;
+                        else
+                            v_rphase := 1;
+                            v_rwait := rnd(0, G_MAX_LAT);
+                        end if;
                     end if;
             end case;
 
@@ -607,6 +651,7 @@ begin
         for run in 1 to G_RUNS loop
             v_run := run;
             v_rd_count := 0; v_rd_x := 0; v_rd_w := 0; v_rd_b := 0; v_wr_count := 0;
+            v_fill_next := C_IN_ADDR;
             v_wmask := (others => "0000");
             v_out_mem := (others => to_signed(-1, ACC_W));
             s_cfg.k <= C_SHAPE.k;
@@ -651,12 +696,13 @@ begin
                 check(v_rd_w = C_TERMS, "weight reads " & integer'image(v_rd_w) & ", expected " & integer'image(C_TERMS));
                 check(v_rd_b = C_OUTS, "bias reads " & integer'image(v_rd_b) & ", expected " & integer'image(C_OUTS));
             end if;
-            check(v_rd_x = C_X_READS, "input reads " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_READS));
+            check(v_rd_x = C_X_EXP, "input beats " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_EXP));
             check(v_wr_count = C_OUTS, "write commands " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
             check(to_integer(s_cycles) > C_TERMS, "o_cycles " & integer'image(to_integer(s_cycles)) & " is not above the MAC count");
             report G_LAYER & " run " & integer'image(run) & ": " & integer'image(v_wr_count) & " results, " & integer'image(v_rd_x) & " x, "
                    & integer'image(v_rd_w) & " w and " & integer'image(v_rd_b) & " bias reads, " & integer'image(to_integer(s_cycles))
-                   & " cycles for " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(s_error);
+                   & " cycles for " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(s_error)
+                   & ", input buffer " & boolean'image(C_USE_BUF);
             tick;
             check(s_done = '0' and s_error = '0', "o_done or o_error is longer than one clock");
             for i in 1 to 5 loop

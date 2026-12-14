@@ -9,6 +9,9 @@
 -- G_ENGINE = 2 builds the top level with conv_engine_v2 and checks VERSION (0 for v1, 2 for v2); the weight and bias regions of
 -- the model stay empty, W_BASE and B_BASE are written as ROM byte offsets, the bus must see no w or bias reads, G_ERR = 1 hits
 -- the first input beat, G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects STATUS.error with done and compares no values
+-- Author: Olimjon Mirzayusupov (input buffer): G_XBUF = true (with G_ENGINE = 2) builds the top level with input_buf of
+-- G_XBUF_BYTES; when the input fits, the AR count is that of the fill (commands of 256 beats from IN_BASE, split by the
+-- master at 4 KB and AXI_MAX_BURST), otherwise the per-term x reads (DDR fallback)
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
 -- src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd \
@@ -42,7 +45,9 @@ entity tb_conv_accel_top is
         G_READY_PCT : natural := 70; -- model AR/AW/W ready chance in percent
         G_ERR : natural := 0; -- 0 none, 1 SLVERR on the first weight beat, 2 on the first result beat (run 1)
         G_FIFO : positive := 8; -- engine result fifo
-        G_SEED : positive := 1
+        G_SEED : positive := 1;
+        G_XBUF : boolean := false; -- v2 with the input buffer
+        G_XBUF_BYTES : positive := 262144 -- its capacity, a power of two
     );
 end entity tb_conv_accel_top;
 
@@ -152,6 +157,36 @@ architecture sim of tb_conv_accel_top is
     end function count_inside;
     constant C_X_READS : natural := C_SHAPE.k * C_SHAPE.c * count_inside;
 
+    -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the bus must carry
+    constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
+    constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES;
+    constant C_FILL_BEATS : natural := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+
+    -- AR bursts on the bus for the input: the fill (commands of up to 256 beats, split at 4 KB and AXI_MAX_BURST),
+    -- or one single beat read per term
+    function x_ars_exp return natural is
+        variable v_addr, v_left, v_cmd, v_n, v_ars : natural;
+    begin
+        if not C_USE_BUF then
+            return C_X_READS;
+        end if;
+        v_addr := C_IN_BASE;
+        v_left := C_FILL_BEATS;
+        v_ars := 0;
+        while v_left > 0 loop
+            v_cmd := minimum(v_left, 256);
+            v_left := v_left - v_cmd;
+            while v_cmd > 0 loop
+                v_n := minimum(v_cmd, minimum(AXI_MAX_BURST, (4096 - v_addr mod 4096) / C_BEAT));
+                v_ars := v_ars + 1;
+                v_addr := v_addr + v_n * C_BEAT;
+                v_cmd := v_cmd - v_n;
+            end loop;
+        end loop;
+        return v_ars;
+    end function x_ars_exp;
+    constant C_X_ARS : natural := x_ars_exp;
+
     -- SLVERR window of the model: the first weight beat (G_ERR = 1) or the first result beat (G_ERR = 2)
     function err_lo return natural is
     begin
@@ -213,7 +248,9 @@ begin
             G_W_INIT => G_EXPORT & "/w_rom.mem",
             G_B_INIT => G_EXPORT & "/b_rom.mem",
             G_W_BYTES => W_ROM_BYTES,
-            G_B_WORDS => B_ROM_WORDS
+            G_B_WORDS => B_ROM_WORDS,
+            G_XBUF => G_XBUF,
+            G_XBUF_BYTES => G_XBUF_BYTES
         )
         port map (
             aclk => s_clk, aresetn => s_aresetn,
@@ -684,8 +721,8 @@ begin
 
             compare;
             if G_ENGINE = 2 then
-                check(axi_stats.get(ST_AR) - v_ar0 = C_X_READS,
-                      "AR count " & integer'image(axi_stats.get(ST_AR) - v_ar0) & ", expected " & integer'image(C_X_READS));
+                check(axi_stats.get(ST_AR) - v_ar0 = C_X_ARS,
+                      "AR count " & integer'image(axi_stats.get(ST_AR) - v_ar0) & ", expected " & integer'image(C_X_ARS));
             else
                 check(axi_stats.get(ST_AR) - v_ar0 = C_X_READS + C_TERMS + C_OUTS,
                       "AR count " & integer'image(axi_stats.get(ST_AR) - v_ar0) & ", expected " & integer'image(C_X_READS + C_TERMS + C_OUTS));

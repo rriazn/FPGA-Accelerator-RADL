@@ -4,7 +4,8 @@
 -- write port: one beat per clock from the fill, i_wr_idx is the beat index
 -- read port: one byte with the read contract of conv_core_v1 and weight_rom: i_rd_en = 1 samples the byte address,
 -- the byte shows up in the next clock, i_rd_en = 0 holds it
--- a byte address at or above G_BYTES reads 0 (padding addresses wrap high), compared before any to_integer
+-- a byte address at or above G_BYTES reads 0, compared before any to_integer; top and left padding addresses wrap
+-- high and land there, right and bottom padding addresses may read real bytes, the core ignores x at padding anyway
 -- G_BYTES must be a power of two of at least one beat; no reset, datapath only
 library ieee;
 use ieee.numeric_std.all;

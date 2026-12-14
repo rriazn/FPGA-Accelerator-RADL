@@ -1,6 +1,6 @@
 # Full-burst plan
 
-Status 2026-12-08: **current stand documented, end result open.** [Current stand point](#L5): the RTL as it is (commit `81eb59a`), where v1's 47 clocks per MAC go. [End result](#L217): the burst design and its measurements, documented later against these numbers.
+Status 2026-12-14: **current stand documented; end result built and passing in simulation, board run open.** [Current stand point](#L5): the RTL as it was (commit `81eb59a`), where v1's 47 clocks per MAC go. [End result](#L217): the burst design (weights in ROM, input buffer filled with 256-beat commands) against these numbers, in simulation and as a board estimate.
 
 ## Current stand point
 
@@ -185,7 +185,7 @@ The board measured 176.5 s of wall time per frame; about 0.12 s of that is the A
 | Read bursts in flight | 8, `G_RD_MAX_OUTST` ([:23](../vhdl/src/interface/axi_ddr_master.vhd#L23)) | 1 |
 | Read FIFO credits | 64 beats, `G_RD_FIFO_BEATS` ([:24](../vhdl/src/interface/axi_ddr_master.vhd#L24)) | 1 |
 | Write bursts waiting for B | 8, `G_WR_MAX_OUTST` ([:25](../vhdl/src/interface/axi_ddr_master.vhd#L25)) | 1 |
-| Read streams (ARIDs) | 4 with `G_ID_W = 2` ([conv_accel_top.vhd:17](../vhdl/src/conv_accel_top.vhd#L17)) | 1 |
+| Read streams (ARIDs) | 4 with `G_ID_W = 2` ([conv_accel_top.vhd:23](../vhdl/src/conv_accel_top.vhd#L23)) | 1 |
 | Bytes used per read beat | 8 | 1 (x, w) or 4 (bias) |
 
 The PS side's 16 clocks per read are fixed. What v1 controls is how many reads it needs and how many it keeps in flight.
@@ -216,4 +216,103 @@ ghdl -a --std=08 --workdir=$W src/camus_pkg.vhd src/axi_pkg.vhd \
 
 ## End result
 
-To be documented once the burst design is built and measured on the same layers and board, against the numbers in [Current stand point](#L5).
+Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
+
+### 1. What was built
+
+- **Weights and bias in on-chip ROM** (Roman, v2, [weights-in-bram.md](plans/weights-in-bram.md)): no w or bias reads on the bus.
+- **Input buffer** (Olim, `G_XBUF = true` on `conv_engine_v2`):
+  - At start the engine reads the layer's whole input map into [`input_buf`](../vhdl/src/compute-engine/input_buf.vhd), 256 KB, in commands of up to 256 beats.
+  - It then runs one term per clock.
+  - A layer that does not fit, or an input base that is not beat aligned, takes v2's per-term reads (DDR fallback).
+- **Writes are unchanged:** one single-beat write in flight. The output side is deferred until after 4.3 (I7).
+
+### 2. What the master offers and what each version uses
+
+[Section 7](#L179) again, with the new design:
+
+| | `axi_ddr_master` offers | v1 | v2 + input buffer |
+|---|---|---|---|
+| Beats per read command | 1 to 256 | 1 | 256 (the last command of a layer shorter) |
+| Beats per AXI burst | up to 16 (`AXI_MAX_BURST`) | 1 | 16 |
+| Read bursts in flight | 8, `G_RD_MAX_OUTST` | 1 | up to 8: `conv_accel_top` sets the credit pool to 128 beats = 8 × 16 |
+| Bytes used per read beat | 8 | 1 (x, w) or 4 (bias) | 8 |
+| Reads per MAC | – | 1.96 | 0.001: 37,632 fill beats per frame on the ZedBoard |
+| Writes | 8 in flight, up to 256 beats | 1 beat, 1 in flight | unchanged |
+
+### 3. Simulation, same setup as section 8
+
+`tb_conv_engine_axi`, `tiny_a`, one run, ZedBoard (64 bit). The v1 column reproduces the figures of [section 8](#L193) exactly.
+
+| `tiny_a`, 5,670 MACs | v1 | v2 (weights in ROM) | v2 + input buffer |
+|---|---|---|---|
+| Ideal memory: cycles | 94,886 | 46,736 | 5,714 |
+| Ideal memory: clocks per MAC | 16.7 | 8.2 | 1.008 |
+| Default model: cycles | 114,830 | 55,458 | 5,716 |
+| Default model: clocks per MAC | 20.3 | 9.8 | 1.008 |
+| AR on the bus | 10,440 | 4,560 | 1 (126 input bytes, 16 beats) |
+| AW on the bus | 210 | 210 | 210 |
+
+With the buffer, the memory model's latency no longer shows: ideal and default memory differ by 2 clocks.
+
+**All nine golden layers through the buffer:**
+- Frame `f000`, `tb_conv_engine_axi`, default memory model, one run each.
+- Every result was compared with the golden accumulators. Run on 2026-12-14 by `tests/run_axi_regression.sh --golden-xbuf`.
+
+| Layer | MACs | ZedBoard (64 bit) cycles | per MAC | Ultra96 (128 bit) cycles | per MAC | bit-exact |
+|---|---|---|---|---|---|---|
+| `stem` | 451,584 | 651,225 | 1.442 | 650,449 | 1.440 | yes |
+| `b1c1` | 7,225,344 | 7,231,646 | 1.001 | 7,228,510 | 1.000 | yes |
+| `b1c2` | 7,225,344 | 7,231,646 | 1.001 | 7,228,510 | 1.000 | yes |
+| `b2c1` | 3,612,672 | 3,618,973 | 1.002 | 3,615,837 | 1.001 | yes |
+| `b2c2` | 7,225,344 | 7,228,510 | 1.000 | 7,226,942 | 1.000 | yes |
+| `b2sc` | 401,408 | 407,712 | 1.016 | 404,576 | 1.008 | yes |
+| `b3c1` | 3,612,672 | 3,615,838 | 1.001 | 3,614,270 | 1.000 | yes |
+| `b3c2` | 7,225,344 | 7,226,941 | 1.000 | 7,226,157 | 1.000 | yes |
+| `b3sc` | 401,408 | 404,574 | 1.008 | 403,007 | 1.004 | yes |
+| **Frame** | **37,381,120** | **37,617,065** | **1.006** | **37,598,258** | **1.006** | |
+
+**Why the stem is slower:** an output element of the stem takes 9 terms, but the engine needs 13 clocks per output element (651,225 cycles for 50,176 elements) because only one write is in flight (I7). All other layers run within 1.6 % of one clock per MAC.
+
+### 4. Expected on the board (estimate, not measured)
+
+**Model:** clocks ≈ MAC clocks + fill beats + write stall. The write stall is the sum, over all output elements, of max(0, write round trip − C·FY·FX). The write round trip matters because only one write is in flight and an output element takes C·FY·FX clocks to compute.
+
+| | ZedBoard, 10 MHz (conditions of [section 1](#L11)) | Ultra96, about 100 MHz (run of 2026-12-09) |
+|---|---|---|
+| Read round trip | 23 clocks (measured, [section 4](#L92)) | 63 clocks (derived from 4,702 M clocks per frame) |
+| Write round trip | 27 clocks (estimate, [section 6](#L159)) | 63 clocks (assumed equal to a read) |
+| MAC clocks | 37.38 M | 37.38 M |
+| Fill | 0.04 M | 0.02 M |
+| Write stall (stem, b2sc, b3sc) | 1.18 M | 4.28 M |
+| **Frame** | **≈ 38.6 M clocks, 3.9 s** | **≈ 41.7 M clocks, 0.42 s** |
+| v1 measured | 1,764 M clocks, 176.5 s | 4,702 M clocks, 47.3 s |
+| Factor | ≈ 46× | ≈ 113× |
+
+The Ultra96 frame is still 13× over the 33 ms deadline. The input buffer removes the wait for DDR; the deadline needs the parallel MACs of 4.2 and 4.3.
+
+### 5. Still open
+
+- **Synthesis:** 64 BRAM36 for the 256 KB buffer (*estimate*), plus timing at the target clock.
+- **Board run:** the block design wrappers still build `G_XBUF = false`, which is Roman's v2. Set `G_XBUF => true` in `conv_accel_bd*.vhd` for the 4.1 bitstream (task 5 of [input-buffers.md](plans/input-buffers.md)).
+- **Writes:** one single-beat write in flight (I7). This is the largest remaining DDR cost in the estimate above: 1.2 M clocks per frame on the ZedBoard, 4.3 M on the Ultra96.
+- **Sweep across layer sizes** (section 8 of [input-buffers.md](plans/input-buffers.md)).
+
+### 6. Reproduce
+
+From `vhdl/`, with GHDL 7.
+- The v2 runs need an export folder with `quant_pkg.vhd`, `w_rom.mem`, `b_rom.mem` and `rom_map.txt` from `python/export.py`.
+- The weight ROM's init needs `--max-stack-alloc=0` with the LLVM backend.
+
+```sh
+X=../build/export; W=/tmp/xbuf; mkdir -p $W
+ghdl -a --std=08 --workdir=$W $X/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
+  src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,input_buf,conv_engine_v1,conv_engine_v2}.vhd \
+  src/interface/{sync_fifo,axi_skid,axi_master_rd,axi_master_wr,axi_ddr_master}.vhd \
+  tests/models/{axi_mem_model_pkg,axi_mem_model_shared,axi_mem_model}.vhd tests/integration/tb_conv_engine_axi.vhd
+(cd $W && ghdl -e --std=08 --workdir=$W tb_conv_engine_axi)
+$W/tb_conv_engine_axi -gG_EXPORT=$X --max-stack-alloc=0 -gG_LAYER=tiny_a -gG_RUNS=1 -gG_ENGINE=2 -gG_XBUF=true \
+  -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
+# the whole regression with all nine golden layers through the buffer (about 25 minutes)
+EXPORT=$X tests/run_axi_regression.sh zedboard /tmp/reg_zed --quick --golden-xbuf
+```

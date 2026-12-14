@@ -2,17 +2,21 @@
 # Author: Olimjon Mirzayusupov
 # regression of the AXI DDR master feature (docs/plans/axi-ddr-master.md) plus every existing testbench that uses
 # camus_pkg, for one board; GHDL 7 with the LLVM/GCC backend (analysis, elaboration, run)
-# usage, from vhdl/: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden]
+# usage, from vhdl/: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden] [--golden-xbuf]
 # zedboard / ultra96 the board to test; if it is not the BOARD in src/camus_pkg.vhd, a copy of camus_pkg with the
 # other BOARD is compiled from the workdir, src/camus_pkg.vhd itself is never changed
 # workdir GHDL work directory and logs (default: /tmp/axi_regression_<board>), recreated on every run
 # --quick one seed per configuration instead of three
 # --golden also run the golden layer b3sc through the AXI integration testbench (slow, minutes)
+# --golden-xbuf also run all nine golden layers with the input buffer (G_XBUF) through the AXI integration testbench,
+# about one clock per MAC, about 25 minutes
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
 # the GHDL mcode build cannot run this script as written (no ghdl -e executables, see .claude/handover.md section 7):
 # analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
 # needs build/export from python/export.py (quant_pkg.vhd, w_rom.mem, b_rom.mem, rom_map.txt) for the v2 runs
+# EXPORT=<dir> in the environment replaces ../build/export, for analysis and as G_EXPORT of the testbenches that read it
 set -u
+EXPORT=${EXPORT:-../build/export}
 BOARD=${1:-}
 case "$BOARD" in
     zedboard) BOARD_ID=ZEDBOARD ;;
@@ -23,10 +27,12 @@ shift
 W=/tmp/axi_regression_$BOARD
 SEEDS="1 2 3"
 GOLDEN=0
+GOLDEN_XBUF=0
 for a in "$@"; do
     case "$a" in
         --quick) SEEDS="1" ;;
         --golden) GOLDEN=1 ;;
+        --golden-xbuf) GOLDEN_XBUF=1 ;;
         *) W=$a ;;
     esac
 done
@@ -43,12 +49,12 @@ grep -q "constant BOARD : board_t := $BOARD_ID;" "$PKG" || { echo "could not sel
 echo "board $BOARD_ID, camus_pkg from $PKG, workdir $W"
 # the v2 runs need the ROM images, quant_pkg and rom_map.txt of python/export.py
 for f in quant_pkg.vhd w_rom.mem b_rom.mem rom_map.txt; do
-    [ -f ../build/export/$f ] || { echo "../build/export/$f is missing, run python/export.py first (docker, see docs/software.md)"; exit 2; }
+    [ -f "$EXPORT/$f" ] || { echo "$EXPORT/$f is missing, run python/export.py first (docker, see docs/software.md)"; exit 2; }
 done
 
-SRC="../build/export/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
+SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      src/compute-engine/layer_setup.vhd src/compute-engine/loop_nest.vhd src/compute-engine/addr_gen.vhd src/compute-engine/mac_int8.vhd
-     src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd
+     src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd src/compute-engine/input_buf.vhd
      src/compute-engine/conv_engine_v1.vhd src/compute-engine/conv_engine_v2.vhd
      src/interface/axi_lite_regs.vhd src/interface/sync_fifo.vhd src/interface/axi_skid.vhd
      src/interface/axi_master_rd.vhd src/interface/axi_master_wr.vhd src/interface/axi_ddr_master.vhd
@@ -57,13 +63,14 @@ SRC="../build/export/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_p
      tests/unit/tb_camus_pkg.vhd tests/unit/tb_axi_pkg.vhd
      tests/unit/compute-engine/tb_layer_setup.vhd tests/unit/compute-engine/tb_loop_nest.vhd tests/unit/compute-engine/tb_addr_gen.vhd
      tests/unit/compute-engine/tb_mac_int8.vhd tests/unit/compute-engine/tb_requant.vhd tests/unit/compute-engine/tb_weight_rom.vhd
+     tests/unit/compute-engine/tb_input_buf.vhd
      tests/unit/interface/tb_axi_lite_regs.vhd tests/unit/interface/tb_sync_fifo.vhd tests/unit/interface/tb_axi_skid.vhd
      tests/unit/interface/tb_axi_mem_model.vhd tests/unit/interface/tb_axi_master_rd.vhd tests/unit/interface/tb_axi_master_wr.vhd
      tests/integration/tb_conv_core_v1.vhd tests/integration/tb_conv_engine_v1.vhd tests/integration/tb_conv_engine_axi.vhd
      tests/integration/tb_conv_accel_top.vhd"
 ghdl -a --std=08 --workdir="$W" $SRC > "$W/logs/analysis.log" 2>&1 || { echo "ANALYSIS FAILED, see $W/logs/analysis.log"; exit 1; }
 
-TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_axi_lite_regs tb_sync_fifo tb_axi_skid
+TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_input_buf tb_axi_lite_regs tb_sync_fifo tb_axi_skid
      tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top"
 for t in $TBS; do
     (cd "$W" && ghdl -e --std=08 --workdir="$W" "$t") > "$W/logs/elab_$t.log" 2>&1 || { echo "ELABORATION FAILED: $t"; exit 1; }
@@ -74,8 +81,11 @@ N=0
 run() {
     local t=$1; shift
     local log="$W/logs/${t}_$(echo "$*" | tr -c 'A-Za-z0-9=_' '_').log"
+    # the weight ROM init needs a 600 kB stack object, more than the 128 kB default of the GHDL LLVM build
+    local extra=(--max-stack-alloc=0)
+    case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top) extra+=("-gG_EXPORT=$EXPORT") ;; esac
     N=$((N + 1))
-    if timeout 3600 "$W/$t" "$@" > "$log" 2>&1 && grep -qE "\(report note\): PASS$" "$log"; then
+    if timeout 3600 "$W/$t" "$@" "${extra[@]}" > "$log" 2>&1 && grep -qE "\(report note\): PASS$" "$log"; then
         printf "PASS  %-20s %s\n" "$t" "$*"
     else
         printf "FAIL  %-20s %s   (log: %s)\n" "$t" "$*" "$log"
@@ -92,6 +102,22 @@ run tb_weight_rom
 run tb_axi_lite_regs -gG_VERSION=2
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=$l; done
 for e in 1 2 3; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
+
+# input buffer (task 4.1 option A, docs/plans/input-buffers.md): the RAM, then conv_engine_v2 with G_XBUF
+for s in $SEEDS; do
+    run tb_input_buf -gG_BYTES=1024 -gG_SEED=$s
+    run tb_input_buf -gG_BYTES=64 -gG_DATA_W=64 -gG_SEED=$s
+    run tb_input_buf -gG_BYTES=1024 -gG_DATA_W=128 -gG_SEED=$s
+done
+run tb_input_buf -gG_BYTES=16 -gG_DATA_W=128
+run tb_input_buf -gG_BYTES=262144
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=$l; done
+run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ROM_ERR=1
+run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR_RD=1
+run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_e -gG_MAX_WLAT=40 -gG_FIFO=4
+# DDR fallback: input larger than the buffer, input base not beat aligned
+run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b
+run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_IN_OFF=3 -gG_LAYER=tiny_a
 
 # AXI-P1: helpers, FIFO, register slice
 run tb_axi_pkg
@@ -128,6 +154,19 @@ run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ERR=2
 for e in 1 2 3; do run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
 run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
 if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi -gG_ENGINE=2 -gG_LAYER=b3sc -gG_FRAME=f000; fi
+# the same with the input buffer: one fill in bursts, then one term per clock; G_ERR = 1 hits the first fill beat
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=$l; done
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR=1
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR=2
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b
+run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
+if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=b3sc -gG_FRAME=f000; fi
+if [ $GOLDEN_XBUF -eq 1 ]; then
+    for l in stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc; do
+        run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=$l -gG_FRAME=f000 -gG_RUNS=1
+    done
+fi
 
 # top level (task 2.3): the same layers driven through the AXI-Lite registers of conv_accel_top
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_LAYER=$l; done
@@ -144,6 +183,15 @@ run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ERR=2
 for e in 1 2 3; do run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
 run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
 if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top -gG_ENGINE=2 -gG_LAYER=b3sc -gG_FRAME=f000; fi
+# the same with the input buffer (AR count of the fill after the 4 KB and burst split)
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=$l; done
+run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
+run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR=1
+run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR=2
+run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ROM_ERR=3
+run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b
+run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
+if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=b3sc -gG_FRAME=f000; fi
 
 echo "board $BOARD_ID: $((N - FAILS)) of $N runs passed"
 [ $FAILS -eq 0 ]

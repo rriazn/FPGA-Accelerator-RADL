@@ -15,6 +15,8 @@
 -- G_ENGINE = 2 tests conv_engine_v2 (weights and bias in ROM, see tb_conv_engine_v1): the weight region of the model is not
 -- loaded, W_BASE and B_BASE are ROM byte offsets, the bus must see no w or bias reads, G_ERR = 1 hits the first input beat,
 -- G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects o_error with o_done and compares no values
+-- G_XBUF = true (with G_ENGINE = 2) adds input_buf of G_XBUF_BYTES: when the input fits, the bus carries the fill of
+-- ceil(bytes / beat) input beats in bursts and no other x read, otherwise the per-term x reads (DDR fallback)
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
 -- src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd \
@@ -50,7 +52,9 @@ entity tb_conv_engine_axi is
         G_READY_PCT : natural := 70; -- model AR/AW/W ready chance in percent
         G_ERR : natural := 0; -- 0 none, 1 SLVERR on the first weight beat, 2 on the first result beat (run 1)
         G_FIFO : positive := 8; -- engine result fifo
-        G_SEED : positive := 1
+        G_SEED : positive := 1;
+        G_XBUF : boolean := false; -- v2 with the input buffer
+        G_XBUF_BYTES : positive := 262144 -- its capacity, a power of two
     );
 end entity tb_conv_engine_axi;
 
@@ -139,6 +143,20 @@ architecture sim of tb_conv_engine_axi is
     end function count_inside;
     constant C_X_READS : natural := C_SHAPE.k * C_SHAPE.c * count_inside;
 
+    -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the bus must carry
+    constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
+    constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES;
+    constant C_FILL_BEATS : natural := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+
+    function x_beats_exp return natural is
+    begin
+        if C_USE_BUF then
+            return C_FILL_BEATS;
+        end if;
+        return C_X_READS;
+    end function x_beats_exp;
+    constant C_X_EXP : natural := x_beats_exp;
+
     -- SLVERR window of the model: the first weight beat (G_ERR = 1) or the first result beat (G_ERR = 2)
     function err_lo return natural is
     begin
@@ -217,7 +235,8 @@ begin
             generic map (
                 G_FIFO_DEPTH => G_FIFO,
                 G_W_INIT => G_EXPORT & "/w_rom.mem", G_B_INIT => G_EXPORT & "/b_rom.mem",
-                G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS
+                G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS,
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES
             )
             port map (
                 i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -377,8 +396,10 @@ begin
                 check(m_rready = '1' and m_bready = '1', "RREADY or BREADY low after reset");
             end if;
             if m_arvalid = '1' and m_arready = '1' then
-                check(unsigned(m_arlen) = 0, "an engine read was split or merged");
                 v_a := to_integer(unsigned(m_araddr));
+                -- only the fill of the input buffer reads bursts, counted by beats
+                check(unsigned(m_arlen) = 0 or (C_USE_BUF and v_a >= C_IN_BASE and v_a < C_W_BASE),
+                      "an engine read was split or merged");
                 if v_a >= C_OUT_BASE then
                     fail("read from the result region");
                 elsif v_a >= C_B_BASE then
@@ -386,7 +407,7 @@ begin
                 elsif v_a >= C_W_BASE then
                     v_rd_w := v_rd_w + 1;
                 elsif v_a >= C_IN_BASE then
-                    v_rd_x := v_rd_x + 1;
+                    v_rd_x := v_rd_x + to_integer(unsigned(m_arlen)) + 1;
                 else
                     fail("read below the input region");
                 end if;
@@ -655,12 +676,13 @@ begin
                 check(v_rd_w = C_TERMS, "weight reads " & integer'image(v_rd_w) & ", expected " & integer'image(C_TERMS));
                 check(v_rd_b = C_OUTS, "bias reads " & integer'image(v_rd_b) & ", expected " & integer'image(C_OUTS));
             end if;
-            check(v_rd_x = C_X_READS, "input reads " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_READS));
+            check(v_rd_x = C_X_EXP, "input beats " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_EXP));
             check(v_wr_count = C_OUTS, "write bursts " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
             report G_LAYER & " run " & integer'image(run) & " (" & integer'image(AXI_DATA_W) & " bit): "
                    & integer'image(v_wr_count) & " results, " & integer'image(v_rd_x) & " x, " & integer'image(v_rd_w)
                    & " w and " & integer'image(v_rd_b) & " bias reads, " & integer'image(to_integer(s_cycles))
-                   & " cycles for " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(s_error);
+                   & " cycles for " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(s_error)
+                   & ", input buffer " & boolean'image(C_USE_BUF);
             s_err_en <= false;
             tick;
             check(s_done = '0' and s_error = '0', "o_done or o_error is longer than one clock");

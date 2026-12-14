@@ -225,7 +225,7 @@ Status 2026-12-14: **built and passing in simulation; not synthesized, not run o
   - At start the engine reads the layer's whole input map into [`input_buf`](../vhdl/src/compute-engine/input_buf.vhd), 256 KB, in commands of up to 256 beats.
   - It then runs one term per clock.
   - A layer that does not fit, or an input base that is not beat aligned, takes v2's per-term reads (DDR fallback).
-- **Writes are unchanged:** one single-beat write in flight. The output side is deferred until after 4.3 (I7).
+- **Writes are unchanged:** one single-beat write in flight. The output side is built together with 4.3 (I7).
 
 ### 2. What the master offers and what each version uses
 

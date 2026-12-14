@@ -1,7 +1,7 @@
 # Input buffers (task 4.1, Olim's part)
 
 Status 2026-12-14:
-- **Decided:** option A (the whole input map in BRAM), a 256 KB cache, and the DDR fallback for layers that don't fit. The output side waits until after 4.3 ([section 9](#9-decisions)).
+- **Decided:** option A (the whole input map in BRAM), a 256 KB cache, and the DDR fallback for layers that don't fit. The output side is built together with 4.3 ([section 9](#9-decisions)).
 - **Built in simulation:** tasks 1 to 3 ([section 12](#12-result-of-tasks-1-to-3-simulation)). Not synthesized, not run on a board.
 
 Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is in [weights-in-bram.md](weights-in-bram.md).
@@ -244,7 +244,30 @@ The cache holds one layer's whole input map: ceil(C/L)·L·H·W bytes. Largest l
 
 ## 7. Output side
 
-**Deferred until after 4.3** ([I7](#9-decisions)). Until then the writes stay as in v2: one single-beat write in flight. The analysis below is kept for that decision.
+**Built together with 4.3** ([I7](#9-decisions)). Until then the writes stay as in v2: one single-beat write in flight.
+
+**Which step brings write bursts.** A burst needs consecutive results at consecutive addresses. In the output layout `[K/16][OH][OW][16]` int32, result (k, oy, ox) is at byte ((k/16 · OH + oy) · OW + ox) · 64 + (k mod 16) · 4.
+- **4.1 and 4.2:** one output channel at a time (k outermost). Consecutive results are 64 B apart: k = 0 writes bytes 0, 64, 128, ..., and bytes 4 to 63 of each pixel come in the 15 later passes.
+  - 4.2 runs fy and fx in parallel, so this order does not change and there are still no bursts.
+  - An output element then takes C clocks instead of C · 9, so writes come 9× more often per clock of compute.
+- **4.3:** the 16 lanes finish the 16 channels of a pixel together, which is 64 B at consecutive addresses: one burst of 4 beats on the Ultra96, 8 on the ZedBoard.
+  - With kblk outermost (kblk → oy → ox → c), consecutive pixels are also contiguous. The layer's output is then one stream, and a 4 KB staging FIFO turns it into 256-beat bursts.
+  - With pixels outermost (oy → ox → kblk → c), the stream changes region every 64 B when K > 16, so bursts stay at 64 B.
+- **Before 4.3:** the only way to get bursts is O2 below, which is 4.3's loop order with the lanes run one after another.
+
+**Frame time per step and write path** (Ultra96, 100 MHz, *estimate*: a write costs a read round trip of 63 clocks, so 8 writes in flight give about 8 clocks per write):
+
+| Step | Compute | Writes as now: 1 single beat in flight | 8 single beats in flight | 64 B bursts (one pixel), 8 in flight | 256-beat stream |
+|---|---|---|---|---|---|
+| 4.1, 1 MAC | 37.4 M | 41.7 M, 0.42 s | 37.4 M, 0.37 s | no burst possible (order) | only with O2 |
+| 4.2, 9 MACs | 4.87 M | 16.6 M, 166 ms | 5.2 M, 52 ms | no burst possible (order) | only with O2 |
+| 4.3, 144 MACs | 0.30 M | 16.6 M, 166 ms | 2.1 M, 21 ms | 0.33 M, 3.3 ms | 0.31 M, 3.1 ms |
+
+- **4.2** needs several writes in flight, not bursts. Single beats, 8 in flight, take it from 166 ms to 52 ms.
+- **4.3** needs bursts. Bursts of one pixel take it to 3.3 ms; the 256-beat stream gains another 0.2 ms.
+- **The stem** stays write-bound in 4.3 (12.5 k beats against 3.1 k compute cycles) until Fusion (4.6) makes the output int8.
+
+The analysis below was written before this; it is kept for the choice among O1 to O3.
 
 **The problem.** With k outermost, a pass over all pixels writes one output channel. Consecutive results land 64 B apart (one lane of each pixel). A pixel's 64 B are complete only after 16 passes. So with today's loop order, no two consecutive writes are contiguous.
 
@@ -325,11 +348,11 @@ The cache size has to be shown across layer sizes, not only on this network.
 | I4 | A, B or C? (2026-12-14) | **A**, the whole input map in BRAM ([section 4](#a-whole-input-map-in-bram-chosen-i4)). |
 | I5 | Cache size? (2026-12-14) | **256 KB**, `G_XBUF_BYTES = 262144`, 64 BRAM36. Covers every layer input of ResNet-8, ResNet-20 and ResNet-18. |
 | I6 | A layer whose input does not fit? (2026-12-14) | **DDR fallback:** the layer runs with v2's per-term x reads. A misaligned `in_base` takes the same path. |
-| I7 | Output side, O1 to O3? (2026-12-14) | **Deferred until after 4.3.** The writes stay as in v2. |
+| I7 | Output side, O1 to O3? (2026-12-14) | **Built together with 4.3.** First decided "after 4.3" and revised the same day: with 4.3's compute of 0.30 M clocks per frame, today's writes would cost about 16.6 M clocks, so 4.3 is not complete without the write path ([section 7](#7-output-side)). Until then the writes stay as in v2. |
 
 ## 10. Open questions
 
-None for tasks 1 to 3. The output side comes back after 4.3 ([I7](#9-decisions)).
+None for tasks 1 to 3. The output side comes back with 4.3 ([I7](#9-decisions)).
 
 ## 11. Tasks
 
@@ -340,7 +363,7 @@ None for tasks 1 to 3. The output side comes back after 4.3 ([I7](#9-decisions))
    - size and alignment check, and the DDR fallback (I6);
    - `G_RD_FIFO_BEATS` = 128 in `conv_accel_top`.
 3. **Done (simulation).** `tb_conv_engine_v1`, `tb_conv_engine_axi` and `tb_conv_accel_top` with `G_XBUF`, plus the regression script. At about one clock per MAC, simulating all golden layers becomes practical.
-4. Output side: deferred until after 4.3 ([I7](#9-decisions)).
+4. Output side: built together with 4.3 ([I7](#9-decisions)); the frame times per write path are in [section 7](#7-output-side).
 5. Synthesis: BRAM count, WNS at 10 ns. Board: `G_XBUF = false` and `true`, `accel_golden` on all nine layers, `camus_accel` bit-exact, CYCLES per layer.
 6. Sweep ([section 8](#8-sweep-across-layer-sizes)) on both bitstreams.
 7. Update [vhdl-modules.md](vhdl-modules.md), the [4.1 row](vhdl-accelerator-tasks.md#L93) and the [glossary](../glossary.md).

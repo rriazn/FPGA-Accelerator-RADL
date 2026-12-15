@@ -13,7 +13,7 @@ Everything between the CPU and the accelerator is outside it.
 | Date | Topic | Decision |
 |---|---|---|
 | 2026-11-09 | Board | **ZedBoard now; Ultra96 later and for good.** <br>- Built for the ZedBoard: 64-bit HP port, AXI3 limits. <br>- Switching to the Ultra96 is one line ([section 3.2](#32-switching-to-the-ultra96)). |
-| 2026-11-09 | 4 KB rule | **The master splits** (revised the same day; the first choice was "requesters split"). <br>- Requesters send up to 256 beats at any beat-aligned address and never need the rule. <br>- The master cuts every command at 4 KB and at the board's burst limit ([section 9](#9-burst-splitting-rule-inside-the-master)). <br>- This replaces [`vhdl-modules.md:203`](vhdl-modules.md#L203). |
+| 2026-11-09 | 4 KB rule | **The master splits** (revised the same day; the first choice was "requesters split"). <br>- Requesters send up to 256 beats at any beat-aligned address and never need the rule. <br>- The master cuts every command at 4 KB and at the board's burst limit ([section 9](#9-burst-splitting-rule-inside-the-master)). <br>- This replaces [`vhdl-modules.md:204`](vhdl-modules.md#L204). |
 | 2026-11-09 | Soft reset with bursts in flight | Direction: **drain in the master**. Deferred as technical debt [TD-3](#td-3-soft-reset-while-a-burst-is-in-flight). |
 | 2026-11-09 | Scope | Accelerator ↔ DDR over full AXI4 only. The CPU ↔ accelerator side is outside. |
 | 2026-11-09 | HP vs HPC | **Under discussion** ([section 4](#4-port-choice-hp-vs-hpc-under-discussion)). Interim choice: HP. |
@@ -46,9 +46,9 @@ Everything between the CPU and the accelerator is outside it.
 - **`conv_accel_top`** ([task 2.3](vhdl-accelerator-tasks.md#L74), [`vhdl-modules.md:107`](vhdl-modules.md#L107)). It instantiates `axi_ddr_master` (F9); building the top itself is not part of this feature.
 - **Changing `conv_engine_v1`** so that it keeps more than one read in flight. The master supports it, but the engine change is its own task.
 - **The future requesters** of [step 4.1](vhdl-accelerator-tasks.md#L93) and [step 4.6](vhdl-accelerator-tasks.md#L98):
-  - who they are: [`weight_loader`](vhdl-modules.md#L298), the line-buffer fill driven by [`layer_sequencer`](vhdl-modules.md#L403), and [`skip_reader`](vhdl-modules.md#L492);
+  - who they are: [`weight_loader`](vhdl-modules.md#L299), the line-buffer fill driven by [`layer_sequencer`](vhdl-modules.md#L404), and [`skip_reader`](vhdl-modules.md#L494);
   - what they do here: send whole transfers of up to 256 beats, which the master splits, and get a stream slot.
-  - **ZedBoard note for them:** a 16-channel int8 pixel is 2 beats at 64 bit. Their pixel-wide ports ([`vhdl-modules.md:325`](vhdl-modules.md#L325), [`:511`](vhdl-modules.md#L511)) then need a 2-beat-to-pixel packer on their side.
+  - **ZedBoard note for them:** a 16-channel int8 pixel is 2 beats at 64 bit. Their pixel-wide ports ([`vhdl-modules.md:326`](vhdl-modules.md#L326), [`:513`](vhdl-modules.md#L513)) then need a 2-beat-to-pixel packer on their side.
 - **The Vivado block design** ([task 3.3](vhdl-accelerator-tasks.md#L82)), apart from the HP port facts in [section 3](#3-platforms).
 - **Any Xilinx AXI DMA IP.** [D3](vhdl-accelerator-tasks.md#L38) chose a custom master.
 
@@ -296,7 +296,7 @@ This is the planned interface ([`vhdl-modules.md:172`](vhdl-modules.md#L172)), w
 - **v1:** stream 0 (`conv_engine_v1`).
 - **From [step 4.1](vhdl-accelerator-tasks.md#L93):** streams 1 and 2 (weights, line-buffer fill).
 - **From [step 4.6](vhdl-accelerator-tasks.md#L98):** stream 3 (skip tensor).
-- **After 4.1–4.3:** `layer_sequencer` replaces `conv_engine_v1` ([`vhdl-modules.md:403`](vhdl-modules.md#L403)), so stream 0 is free again.
+- **After 4.1–4.3:** `layer_sequencer` replaces `conv_engine_v1` ([`vhdl-modules.md:404`](vhdl-modules.md#L404)), so stream 0 is free again.
 
 **Note for v1.** `conv_engine_v1` issues one single-beat read at a time and waits for it, so this master does not make v1 faster. A reviewer traced about 9 clocks per read at zero slave latency. The performance model already says v1 is limited by latency ([`performance-model.md:48`](performance-model.md#L48)). The gain comes once requesters issue bursts and keep several commands open ([step 4.1](vhdl-accelerator-tasks.md#L93)).
 
@@ -430,7 +430,7 @@ A valid never depends on a ready in the same clock. Once valid is high, it stays
 - **Acceptance limit:** configurable.
 - **Errors:** SLVERR in an address window, switched on and off by an input, so a TB can inject in one run only.
 - **Burst-length limit:** `G_MAX_BURST`; 16 models the ZedBoard's AXI3 port.
-- **Backdoor procedures** for preload and dump ([`vhdl-modules.md:523`](vhdl-modules.md#L523)).
+- **Backdoor procedures** for preload and dump ([`vhdl-modules.md:525`](vhdl-modules.md#L525)).
 
 **Checks** (assertions in the model, the masters and the TBs):
 1. No burst crosses 4 KB. AxLEN + 1 ≤ `G_MAX_BURST`. AxSIZE and AxBURST have their fixed values.
@@ -522,9 +522,9 @@ These are known gaps, deferred on purpose. Each one has an interim value or beha
 | [`vhdl-modules.md:12`](vhdl-modules.md#L12) | `AXI_DATA_W = 128` | board dependent via `camus_pkg.BOARD` |
 | [`vhdl-modules.md:18`](vhdl-modules.md#L18) to `:44` | masters listed without a folder; no rows for the helpers | masters, `axi_skid`, `sync_fifo` and `axi_ddr_master` in `src/interface/`; `axi_pkg` in `src/` |
 | [`vhdl-modules.md:172`](vhdl-modules.md#L172) to `:198` | single-stream entities; `i_cmd_addr` "aligned to the burst start" | multi-stream read master, beat-aligned addresses, whole-transfer `i_cmd_len`, wrapper |
-| [`vhdl-modules.md:203`](vhdl-modules.md#L203) | the requester splits commands | the master splits |
-| [`vhdl-modules.md:263`](vhdl-modules.md#L263) | one command at a time, responses in order | the masters allow several; the v1 engine still uses one |
-| [`vhdl-modules.md:523`](vhdl-modules.md#L523) | model "preloaded from the exported files … dump" | backdoor preload and dump procedures |
+| [`vhdl-modules.md:204`](vhdl-modules.md#L204) | the requester splits commands | the master splits |
+| [`vhdl-modules.md:264`](vhdl-modules.md#L264) | one command at a time, responses in order | the masters allow several; the v1 engine still uses one |
+| [`vhdl-modules.md:525`](vhdl-modules.md#L525) | model "preloaded from the exported files … dump" | backdoor preload and dump procedures |
 | [`performance-model.md:27`](performance-model.md#L27) | AXI width 128 (placeholder) | 64 on the ZedBoard (`--axi-bits 64`) |
 | [`deliverable-11-11.md:67`](../deliverable-11-11.md#L67) (L4) | no status | status of this feature |
 
@@ -549,9 +549,9 @@ These are known gaps, deferred on purpose. Each one has an interim value or beha
 | Tasks 2.3, 3.3, 4.0, 4.1, 4.6 | [`:74`](vhdl-accelerator-tasks.md#L74), [`:82`](vhdl-accelerator-tasks.md#L82), [`:92`](vhdl-accelerator-tasks.md#L92), [`:93`](vhdl-accelerator-tasks.md#L93), [`:98`](vhdl-accelerator-tasks.md#L98) |
 | Reset rule, AXI port naming, file locations | [`vhdl-modules.md:9`](vhdl-modules.md#L9), [`vhdl-modules.md:10`](vhdl-modules.md#L10), [`vhdl-modules.md:18`](vhdl-modules.md#L18) |
 | Planned top and masters | [`vhdl-modules.md:107`](vhdl-modules.md#L107), [`:165`](vhdl-modules.md#L165), [`:172`](vhdl-modules.md#L172), [`:186`](vhdl-modules.md#L186) |
-| 4 KB rule, old version (on the requester), replaced | [`vhdl-modules.md:203`](vhdl-modules.md#L203) |
-| `conv_engine_v1`'s assumptions about the master | [`vhdl-modules.md:263`](vhdl-modules.md#L263) |
-| Future requesters | [`vhdl-modules.md:298`](vhdl-modules.md#L298), [`:315`](vhdl-modules.md#L315), [`:403`](vhdl-modules.md#L403), [`:492`](vhdl-modules.md#L492) |
+| 4 KB rule, old version (on the requester), replaced | [`vhdl-modules.md:204`](vhdl-modules.md#L204) |
+| `conv_engine_v1`'s assumptions about the master | [`vhdl-modules.md:264`](vhdl-modules.md#L264) |
+| Future requesters | [`vhdl-modules.md:299`](vhdl-modules.md#L299), [`:316`](vhdl-modules.md#L316), [`:404`](vhdl-modules.md#L404), [`:494`](vhdl-modules.md#L494) |
 | AXI width and latency placeholders | [`performance-model.md:27`](performance-model.md#L27), [`performance-model.md:28`](performance-model.md#L28), [`tools/perf_model.py:148`](../../tools/perf_model.py#L148) |
 | v1 is limited by latency | [`performance-model.md:48`](performance-model.md#L48) |
 | Engine command ports and beat helpers | [`conv_engine_v1.vhd:24`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L24), [`:61`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L61), [`:70`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L70) |

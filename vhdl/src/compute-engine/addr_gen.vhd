@@ -2,6 +2,9 @@
 -- calculate the BYTE addresses of the input, the weights, the bias and output
 -- running pointers: each step adds a per-layer constant from layer_setup, no division or multiplication
 -- the pointers move on the same edges as loop_nest, so the outputs belong to the term loop_nest shows
+-- Author: Olimjon Mirzayusupov (G_WIN, task 4.2, docs/plans/window-unroll.md): with G_WIN = true all taps of a kernel are
+-- used in one term, loop_nest counts k, oy, ox, c only (its fy = fx = 1) and o_w_addr is tap 0 of the kernel w[k][c];
+-- the step of c is then fy * fx instead of 1; o_x_addr is tap 0 of the window
 library ieee;
 use ieee.numeric_std.all;
 use ieee.std_logic_1164.all;
@@ -9,6 +12,9 @@ use ieee.std_logic_1164.all;
 use work.camus_pkg.all;
 
 entity addr_gen is
+    generic (
+        G_WIN : boolean := false
+    );
     port (
     i_clk, i_rst : in std_logic;
     i_cfg : in layer_cfg_t; -- latched config from layer_setup
@@ -33,6 +39,7 @@ architecture rtl of addr_gen is
     type t_ptr_vec is array (0 to 4) of addr_t;
     signal s_px : t_ptr_vec;
     signal s_w_k, s_w : addr_t; -- weights: start of output channel k, current term
+    signal s_w_c : unsigned(5 downto 0) := to_unsigned(1, 6); -- step of the weight pointer to the next input channel, at most 7 * 7
     signal s_b : addr_t;
     signal s_out_k, s_out : addr_t; -- output: start of output channel k, current pixel
     signal s_c_lane : natural range 0 to LANES-1; -- c mod in_lanes
@@ -60,6 +67,11 @@ begin
                 s_px <= (others => i_const.x_org);
                 s_w_k <= i_cfg.w_base;
                 s_w <= i_cfg.w_base;
+                if G_WIN then
+                    s_w_c <= to_unsigned(i_cfg.fy * i_cfg.fx, 6);
+                else
+                    s_w_c <= to_unsigned(1, 6);
+                end if;
                 s_b <= i_cfg.b_base;
                 s_out_k <= i_cfg.out_base;
                 s_out <= i_cfg.out_base;
@@ -92,7 +104,7 @@ begin
                             s_c_lane <= s_c_lane + 1;
                         end if;
                         s_px(0 to 2) <= (others => v_x);
-                        s_w <= s_w + 1;
+                        s_w <= s_w + s_w_c;
                         s_iy <= s_iy_o;
                         s_ix <= s_ix_o;
 

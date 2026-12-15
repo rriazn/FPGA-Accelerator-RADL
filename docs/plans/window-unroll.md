@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **in progress, tasks 1 to 4 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, tasks 1 to 5 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -28,8 +28,8 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | `weight_rom` | array of bytes, 1 weight per clock | two banks of 8-byte words, 9 weights per clock ([weight_rom.vhd:37](../../vhdl/src/compute-engine/weight_rom.vhd#L37)) | 2 |
 | MAC | `mac_int8`, one product and the accumulator | new [pe_lane.vhd](../../vhdl/src/compute-engine/pe_lane.vhd): 9 products, adder tree, accumulator | 3 |
 | Window | none, the core asks for one x per term | new [window_gen.vhd](../../vhdl/src/compute-engine/window_gen.vhd): 9 taps per clock | 4 |
-| `addr_gen` | weight pointer + 1 per term ([addr_gen.vhd:95](../../vhdl/src/compute-engine/addr_gen.vhd#L95)) | a generic: + FY·FX per input channel | 5 |
-| Core | `conv_core_v1`, six loops, a term is 1 MAC | new `conv_core_v3`, four loops, a term is FY·FX MACs | 5 |
+| `addr_gen` | weight pointer + 1 per term | generic `G_WIN`: + FY·FX per input channel ([addr_gen.vhd:107](../../vhdl/src/compute-engine/addr_gen.vhd#L107)) | 5 |
+| Core | `conv_core_v1`, six loops, a term is 1 MAC | new [conv_core_v3.vhd](../../vhdl/src/compute-engine/conv_core_v3.vhd), four loops, a term is FY·FX MACs | 5 |
 | Writes | 1 in flight, the FSM waits for B ([conv_engine_v2.vhd:360](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L360)) | 8 in flight, no wait | 6 |
 | Layer over 256 KB | one DDR read per term ([conv_engine_v2.vhd:246](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L246)) | `window_gen` reads tap words from DDR | 7 |
 | Layer checks | none: kernels up to 7×7 and 1 to 16 lanes get through ([axi_lite_regs.vhd:129-133](../../vhdl/src/interface/axi_lite_regs.vhd#L129-L133)) | three checks, STATUS.error at once | 7 |
@@ -131,7 +131,7 @@ A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 | `b3sc` | 401,408 | 401,408 | 98,784 | 1.00 |
 | **Frame** | **37,381,120** | **5,268,480** | 2,074,464 | **0.141** |
 
-- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound.
+- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. Simulated with the core alone (2026-12-15, no fill, no writes): 5,268,930 clocks, all nine golden layers bit-exact.
 - **No gain on the stem and the 1×1 layers.** A 1×1 kernel has one tap. The stem (L = 1) needs 9 reads for every output element (U7).
 - **The perf model says 4.87 M** ([performance-model.md:39](performance-model.md#L39)), because it runs the stem at one clock per output element.
 - **A layer over 256 KB** (L = 16) takes 71 clocks per 3×3 window (0.5 per MAC) and 40 per 1×1 window (2.5 per MAC). 4.1 needs about 65 per MAC. No layer of this network is that big.
@@ -177,7 +177,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | 2 | 9-byte read. **Done 2026-12-15.** | `weight_rom`, `tb_weight_rom`, `TAPS` in `camus_pkg` | every byte address of the image, the last kernel and reads past the end match the image |
 | 3 | 9-tap lane. **Done 2026-12-15.** | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls, bubbles and the int8 extremes |
 | 4 | Window loader. **Done 2026-12-15.** | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below; 16 clocks per window like `b1c1`, 9 like the stem |
-| 5 | Core | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny layers with random stalls, no lockstep assert, no hang on the last result |
+| 5 | Core. **Done 2026-12-15.** | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny and the golden layers with random stalls and late memory, no lockstep assert, no hang on the last result |
 | 6 | Write FSM | `conv_engine_v2` | all existing runs bit-exact; the 4.1 stem drops from 651 k to about 453 k cycles (ZedBoard) |
 | 7 | Engine | `conv_engine_v2`, `conv_accel_top`, both wrappers, the three engine testbenches | the runs below pass |
 | 8 | Golden layers | `run_axi_regression.sh` (`--golden-win`) | nine golden layers bit-exact on both boards, about 5.3 M cycles per frame |

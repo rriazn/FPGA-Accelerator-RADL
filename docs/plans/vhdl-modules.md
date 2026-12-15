@@ -194,6 +194,7 @@ Address generation with running pointers (rewritten 2026-11-20, [addr-gen-rewrit
 
 ```vhdl
 entity addr_gen is
+  generic ( G_WIN : boolean := false ); -- v3: one term per kernel, the c step of o_w_addr is fy*fx
   port (
     i_clk, i_rst : in std_logic;
     i_cfg : in layer_cfg_t; -- latched config from layer_setup
@@ -466,18 +467,19 @@ Capacity C x W x FY: at most 2,688 B for our network (spec, section 6.2). Generi
 
 The line buffer is not built: 4.1 took option A, the whole input map in `input_buf` ([input-buffers.md](input-buffers.md), I4).
 
-### `conv_core_v3` (4.2, planned)
+### `conv_core_v3` (4.2, built)
 
 Plan: [window-unroll.md](window-unroll.md). It is `conv_core_v1` with 9 taps per clock.
 - **Loop:** `loop_nest` gets the config with fy = fx = 1, so a term is one input channel of a window, FY·FX MACs in one clock (k → oy → ox → c).
-- **`addr_gen`:** a generic makes the c step of the weight pointer FY·FX.
+- **`addr_gen`:** with `G_WIN` the c step of the weight pointer is FY·FX.
 - **Inside:** `layer_setup`, `loop_nest`, `addr_gen`, `window_gen` and `pe_lane`.
 - **Ports:** as `conv_core_v1`, except:
-  - the read port of `window_gen`;
-  - a 72-bit weight input from the 9-byte read of `weight_rom`.
+  - the read port of `window_gen`, with byte offsets inside the input map: the core ignores `in_base`, the engine adds it for DDR;
+  - a 72-bit weight input from the 9-byte read of `weight_rom`;
+  - `o_term_valid` is 1 only if the window of the term is loaded.
 - **Window not loaded:** the core keeps its term and sends a bubble, `i_ce` stays 1.
 - **Pipeline:** five stages after the term: ROM and window output, operands, products, tree sum, accumulator (U12). All move only with `i_ce`.
-- **Engine:** used by `conv_engine_v2` with `G_WIN = true`.
+- **Engine:** planned, used by `conv_engine_v2` with `G_WIN = true`. Testbench `tb_conv_core_v3.vhd`.
 
 ### `window_gen` (4.2, built)
 

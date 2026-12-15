@@ -1,6 +1,8 @@
 -- self-checking unit testbench for addr_gen, driven by the real layer_setup and loop_nest
 -- every term (stalled cycles too) is compared with the plain formulas: elem_addr for x and out, [K][C][FY][FX] for w
 -- plus hand computed offsets and the property that every output slot is written once
+-- Author: Olimjon Mirzayusupov (G_WIN, task 4.2): with G_WIN = true loop_nest counts k, oy, ox, c only, as in conv_core_v3;
+-- the same formulas then hold with fy = fx = 0
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen}.vhd tests/unit/compute-engine/tb_addr_gen.vhd
 -- ghdl -r --std=08 --workdir=<dir> tb_addr_gen
@@ -12,6 +14,9 @@ use ieee.math_real.all;
 use work.camus_pkg.all;
 
 entity tb_addr_gen is
+    generic (
+        G_WIN : boolean := false
+    );
 end entity tb_addr_gen;
 
 architecture sim of tb_addr_gen is
@@ -29,7 +34,7 @@ architecture sim of tb_addr_gen is
     signal s_cfg : layer_cfg_t := C_IDLE_CFG;
 
     signal s_setup_done : std_logic;
-    signal s_lcfg : layer_cfg_t;
+    signal s_lcfg, s_loop_cfg : layer_cfg_t;
     signal s_const : addr_const_t;
     signal s_k, s_oy, s_ox, s_c, s_fy, s_fx : natural;
     signal s_at_max : std_logic_vector(5 downto 0);
@@ -51,7 +56,18 @@ begin
         wait;
     end process clk_gen;
 
-    -- wired as in conv_core_v1
+    -- wired as in conv_core_v1, with G_WIN as in conv_core_v3
+    process(s_lcfg)
+        variable v : layer_cfg_t;
+    begin
+        v := s_lcfg;
+        if G_WIN then
+            v.fy := 1;
+            v.fx := 1;
+        end if;
+        s_loop_cfg <= v;
+    end process;
+
     u_setup : entity work.layer_setup
         port map (
             i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -60,7 +76,7 @@ begin
 
     u_loop : entity work.loop_nest
         port map (
-            i_clk => s_clk, i_rst => s_rst, i_cfg => s_lcfg, i_oh => s_const.oh, i_ow => s_const.ow,
+            i_clk => s_clk, i_rst => s_rst, i_cfg => s_loop_cfg, i_oh => s_const.oh, i_ow => s_const.ow,
             i_start => s_setup_done, i_step => s_step,
             o_k => s_k, o_oy => s_oy, o_ox => s_ox, o_c => s_c, o_fy => s_fy, o_fx => s_fx,
             o_at_max => s_at_max,
@@ -71,6 +87,7 @@ begin
     s_addr_step <= s_step and s_running;
 
     dut : entity work.addr_gen
+        generic map (G_WIN => G_WIN)
         port map (
             i_clk => s_clk, i_rst => s_rst, i_cfg => s_lcfg, i_const => s_const,
             i_start => s_setup_done, i_step => s_addr_step, i_at_max => s_at_max,
@@ -136,6 +153,7 @@ begin
             -- output slots including the unused lanes of the last channel block
             constant n_slots : natural := (cfg.k + cfg.out_lanes - 1) / cfg.out_lanes * cfg.out_lanes * oh * ow;
             variable v_terms, v_wait, v_slot : natural := 0;
+            variable v_n_terms : natural := n_terms;
             variable v_iy, v_ix : integer;
             variable v_valid, v_step : boolean;
             variable v_garbage : layer_cfg_t;
@@ -189,6 +207,9 @@ begin
             for i in 0 to n_slots - 1 loop
                 v_seen(i) := false;
             end loop;
+            if G_WIN then
+                v_n_terms := n_terms / (cfg.fy * cfg.fx);
+            end if;
             s_cfg <= cfg;
             s_step <= '0';
             s_start <= '1';
@@ -240,7 +261,7 @@ begin
                 tick;
             end loop;
             s_step <= '0';
-            check(v_terms = n_terms, "terms " & integer'image(v_terms) & ", expected " & integer'image(n_terms));
+            check(v_terms = v_n_terms, "terms " & integer'image(v_terms) & ", expected " & integer'image(v_n_terms));
         end procedure run_cfg;
 
         procedure run_shape(k, c, h, w, fy, fx, stride, pad, inl, outl : natural; stall : boolean;

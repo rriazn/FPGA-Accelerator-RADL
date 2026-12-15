@@ -54,7 +54,7 @@ done
 
 SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      src/compute-engine/layer_setup.vhd src/compute-engine/loop_nest.vhd src/compute-engine/addr_gen.vhd src/compute-engine/mac_int8.vhd
-     src/compute-engine/pe_lane.vhd src/compute-engine/window_gen.vhd
+     src/compute-engine/pe_lane.vhd src/compute-engine/window_gen.vhd src/compute-engine/conv_core_v3.vhd
      src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd src/compute-engine/input_buf.vhd
      src/compute-engine/conv_engine_v1.vhd src/compute-engine/conv_engine_v2.vhd
      src/interface/axi_lite_regs.vhd src/interface/sync_fifo.vhd src/interface/axi_skid.vhd
@@ -67,12 +67,12 @@ SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      tests/unit/compute-engine/tb_input_buf.vhd tests/unit/compute-engine/tb_pe_lane.vhd tests/unit/compute-engine/tb_window_gen.vhd
      tests/unit/interface/tb_axi_lite_regs.vhd tests/unit/interface/tb_sync_fifo.vhd tests/unit/interface/tb_axi_skid.vhd
      tests/unit/interface/tb_axi_mem_model.vhd tests/unit/interface/tb_axi_master_rd.vhd tests/unit/interface/tb_axi_master_wr.vhd
-     tests/integration/tb_conv_core_v1.vhd tests/integration/tb_conv_engine_v1.vhd tests/integration/tb_conv_engine_axi.vhd
+     tests/integration/tb_conv_core_v1.vhd tests/integration/tb_conv_core_v3.vhd tests/integration/tb_conv_engine_v1.vhd tests/integration/tb_conv_engine_axi.vhd
      tests/integration/tb_conv_accel_top.vhd"
 ghdl -a --std=08 --workdir="$W" $SRC > "$W/logs/analysis.log" 2>&1 || { echo "ANALYSIS FAILED, see $W/logs/analysis.log"; exit 1; }
 
 TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_input_buf tb_pe_lane tb_window_gen tb_axi_lite_regs tb_sync_fifo tb_axi_skid
-     tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top"
+     tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_core_v3 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top"
 for t in $TBS; do
     (cd "$W" && ghdl -e --std=08 --workdir="$W" "$t") > "$W/logs/elab_$t.log" 2>&1 || { echo "ELABORATION FAILED: $t"; exit 1; }
 done
@@ -84,7 +84,7 @@ run() {
     local log="$W/logs/${t}_$(echo "$*" | tr -c 'A-Za-z0-9=_' '_').log"
     # the weight ROM init needs a 600 kB stack object, more than the 128 kB default of the GHDL LLVM build
     local extra=(--max-stack-alloc=0)
-    case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top) extra+=("-gG_EXPORT=$EXPORT") ;; esac
+    case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_core_v3|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top) extra+=("-gG_EXPORT=$EXPORT") ;; esac
     N=$((N + 1))
     if timeout 3600 "$W/$t" "$@" "${extra[@]}" > "$log" 2>&1 && grep -qE "\(report note\): PASS$" "$log"; then
         printf "PASS  %-20s %s\n" "$t" "$*"
@@ -129,6 +129,12 @@ for s in $SEEDS; do
     run tb_window_gen -gG_STEP=60 -gG_SEED=$s
     run tb_window_gen -gG_DDR=true -gG_STEP=70 -gG_SEED=$s
     run tb_window_gen -gG_DDR=true -gG_LAT=63 -gG_SEED=$s
+done
+# the addresses with all taps in one term, then the whole core: small layers and kernel shapes, then stalls and late memory
+run tb_addr_gen -gG_WIN=true
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e k13 k31 k22 k17 s3p2; do run tb_conv_core_v3 -gG_LAYER=$l; done
+for s in $SEEDS; do
+    for l in tiny_a tiny_b tiny_e k13; do run tb_conv_core_v3 -gG_LAYER=$l -gG_STALL=40 -gG_DDR=true -gG_SEED=$s; done
 done
 
 # AXI-P1: helpers, FIFO, register slice

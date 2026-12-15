@@ -18,7 +18,7 @@
 -- master at 4 KB and AXI_MAX_BURST), otherwise the per-term x reads (DDR fallback)
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
--- src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd \
+-- src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,pe_lane,window_gen,conv_core_v1,conv_core_v3,weight_rom,input_buf,conv_engine_v1,conv_engine_v2}.vhd \
 -- src/interface/{axi_lite_regs,sync_fifo,axi_skid,axi_master_rd,axi_master_wr,axi_ddr_master}.vhd src/conv_accel_top.vhd \
 -- tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd \
 -- tests/integration/tb_conv_accel_top.vhd

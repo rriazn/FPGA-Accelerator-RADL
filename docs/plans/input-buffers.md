@@ -407,7 +407,7 @@ Status 2026-12-14: built and passing in GHDL; not synthesized, not run on a boar
 | Baseline: the tree before this change, with the stack fix below | 83 of 83 | not run |
 | With this change: all earlier runs, plus `tb_input_buf`, the engine with `G_XBUF`, both fallbacks, error injection, and all nine golden layers through the buffer | 134 of 134 | 134 of 134 |
 
-**Golden layers:** every layer is bit-exact. Over the frame: 37,617,065 cycles for 37,381,120 MACs on the ZedBoard, 1.006 clocks per MAC. The table per layer is in [full-burst-plan.md, End result](../full-burst-plan.md#L217). The stem needs 1.44 clocks per MAC because of the single write in flight ([I7](#9-decisions)).
+**Golden layers:** every layer is bit-exact. Over the frame: 37,419,021 cycles for 37,381,120 MACs on the ZedBoard, 1.001 clocks per MAC (2026-12-16; 37,617,065 on 2026-12-14, with one write in flight). The table per layer is in [full-burst-plan.md, End result](../full-burst-plan.md#L217). The stem took 1.44 clocks per MAC with the single write in flight and takes 1.004 since [task 6 of 4.2](window-unroll.md#L181).
 
 **`tiny_a`, same setup as the full-burst plan:** 5,714 cycles with the buffer, 46,736 for v2 and 94,886 for v1, all for 5,670 MACs.
 

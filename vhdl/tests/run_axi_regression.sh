@@ -2,7 +2,7 @@
 # Author: Olimjon Mirzayusupov
 # regression of the AXI DDR master feature (docs/plans/axi-ddr-master.md) plus every existing testbench that uses
 # camus_pkg, for one board; GHDL 7 with the LLVM/GCC backend (analysis, elaboration, run)
-# usage, from vhdl/: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden] [--golden-xbuf]
+# usage, from vhdl/: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden] [--golden-xbuf] [--golden-win]
 # zedboard / ultra96 the board to test; if it is not the BOARD in src/camus_pkg.vhd, a copy of camus_pkg with the
 # other BOARD is compiled from the workdir, src/camus_pkg.vhd itself is never changed
 # workdir GHDL work directory and logs (default: /tmp/axi_regression_<board>), recreated on every run
@@ -10,6 +10,8 @@
 # --golden also run the golden layer b3sc through the AXI integration testbench (slow, minutes)
 # --golden-xbuf also run all nine golden layers with the input buffer (G_XBUF) through the AXI integration testbench,
 # about one clock per MAC, about 25 minutes
+# --golden-win the same nine golden layers with v3 (G_WIN, task 4.2), about 5.3 M cycles, about 10 minutes
+# both sets print the cycles per layer and their sum, one frame
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
 # the GHDL mcode build cannot run this script as written (no ghdl -e executables, see .claude/handover.md section 7):
 # analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
@@ -21,18 +23,20 @@ BOARD=${1:-}
 case "$BOARD" in
     zedboard) BOARD_ID=ZEDBOARD ;;
     ultra96) BOARD_ID=ULTRA96 ;;
-    *) echo "usage: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden]"; exit 2 ;;
+    *) echo "usage: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden] [--golden-xbuf] [--golden-win]"; exit 2 ;;
 esac
 shift
 W=/tmp/axi_regression_$BOARD
 SEEDS="1 2 3"
 GOLDEN=0
 GOLDEN_XBUF=0
+GOLDEN_WIN=0
 for a in "$@"; do
     case "$a" in
         --quick) SEEDS="1" ;;
         --golden) GOLDEN=1 ;;
         --golden-xbuf) GOLDEN_XBUF=1 ;;
+        --golden-win) GOLDEN_WIN=1 ;;
         *) W=$a ;;
     esac
 done
@@ -82,6 +86,7 @@ N=0
 run() {
     local t=$1; shift
     local log="$W/logs/${t}_$(echo "$*" | tr -c 'A-Za-z0-9=_' '_').log"
+    LOG=$log
     # the weight ROM init needs a 600 kB stack object, more than the 128 kB default of the GHDL LLVM build
     local extra=(--max-stack-alloc=0)
     case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_core_v3|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top) extra+=("-gG_EXPORT=$EXPORT") ;; esac
@@ -92,6 +97,18 @@ run() {
         printf "FAIL  %-20s %s   (log: %s)\n" "$t" "$*" "$log"
         FAILS=$((FAILS + 1))
     fi
+}
+
+# the nine golden layers of one frame through the AXI integration testbench, then their cycles: golden_frame <name> <generics>
+golden_frame() {
+    local name=$1 sum=0 list="" l c; shift
+    for l in stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc; do
+        run tb_conv_engine_axi "$@" -gG_LAYER=$l -gG_FRAME=f000 -gG_RUNS=1
+        c=$(grep -oE "[0-9]+ cycles for" "$LOG" | cut -d' ' -f1)
+        list="$list $l ${c:-none},"
+        sum=$((sum + ${c:-0}))
+    done
+    echo "CYCLES $name:$list frame $sum"
 }
 
 # existing testbenches that use camus_pkg
@@ -203,11 +220,7 @@ run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR=2
 run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b
 run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
 if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=b3sc -gG_FRAME=f000; fi
-if [ $GOLDEN_XBUF -eq 1 ]; then
-    for l in stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc; do
-        run tb_conv_engine_axi -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=$l -gG_FRAME=f000 -gG_RUNS=1
-    done
-fi
+if [ $GOLDEN_XBUF -eq 1 ]; then golden_frame 4.1 -gG_ENGINE=2 -gG_XBUF=true; fi
 
 # the same with v3 (G_WIN)
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e tiny_f tiny_g tiny_h; do run tb_conv_engine_axi $V3 -gG_LAYER=$l; done
@@ -217,6 +230,7 @@ run tb_conv_engine_axi $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=3
 run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_RD_LAT_MAX=60
 run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
 if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi
+if [ $GOLDEN_WIN -eq 1 ]; then golden_frame v3 $V3; fi
 
 # top level (task 2.3): the same layers driven through the AXI-Lite registers of conv_accel_top
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_LAYER=$l; done

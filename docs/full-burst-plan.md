@@ -196,8 +196,8 @@ From `vhdl/`, with GHDL 7:
 
 ```sh
 W=/tmp/v1rt; mkdir -p $W
-ghdl -a --std=08 --workdir=$W src/camus_pkg.vhd src/axi_pkg.vhd \
-  src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,conv_engine_v1}.vhd \
+ghdl -a --std=08 --workdir=$W ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
+  src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,pe_lane,window_gen,conv_core_v1,conv_core_v3,weight_rom,input_buf,conv_engine_v1,conv_engine_v2}.vhd \
   src/interface/{sync_fifo,axi_skid,axi_master_rd,axi_master_wr,axi_ddr_master}.vhd \
   tests/models/{axi_mem_model_pkg,axi_mem_model_shared,axi_mem_model}.vhd \
   tests/integration/tb_conv_engine_axi.vhd
@@ -216,7 +216,7 @@ ghdl -a --std=08 --workdir=$W src/camus_pkg.vhd src/axi_pkg.vhd \
 
 ## End result
 
-Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** The writes overlap since 2026-12-15 ([task 6 of 4.2](plans/window-unroll.md#L181)): the stem takes 453,181 cycles instead of 651,225 (ZedBoard). The numbers below are from before that. Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
+Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** The writes overlap since 2026-12-15 ([task 6 of 4.2](plans/window-unroll.md#L181)): the stem takes 453,181 cycles instead of 651,225 (ZedBoard). The golden layer table below is from after that, the board estimate in section 4 still assumes one write in flight. Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
 
 ### 1. What was built
 
@@ -257,11 +257,11 @@ With the buffer, the memory model's latency no longer shows: ideal and default m
 
 **All nine golden layers through the buffer:**
 - Frame `f000`, `tb_conv_engine_axi`, default memory model, one run each.
-- Every result was compared with the golden accumulators. Run on 2026-12-14 by `tests/run_axi_regression.sh --golden-xbuf`.
+- Every result was compared with the golden accumulators. Run on 2026-12-16 by `tests/run_axi_regression.sh --golden-xbuf`. Only the stem and the frame changed since 2026-12-14, when one write was in flight.
 
 | Layer | MACs | ZedBoard (64 bit) cycles | per MAC | Ultra96 (128 bit) cycles | per MAC | bit-exact |
 |---|---|---|---|---|---|---|
-| `stem` | 451,584 | 651,225 | 1.442 | 650,449 | 1.440 | yes |
+| `stem` | 451,584 | 453,181 | 1.004 | 452,397 | 1.002 | yes |
 | `b1c1` | 7,225,344 | 7,231,646 | 1.001 | 7,228,510 | 1.000 | yes |
 | `b1c2` | 7,225,344 | 7,231,646 | 1.001 | 7,228,510 | 1.000 | yes |
 | `b2c1` | 3,612,672 | 3,618,973 | 1.002 | 3,615,837 | 1.001 | yes |
@@ -270,9 +270,9 @@ With the buffer, the memory model's latency no longer shows: ideal and default m
 | `b3c1` | 3,612,672 | 3,615,838 | 1.001 | 3,614,270 | 1.000 | yes |
 | `b3c2` | 7,225,344 | 7,226,941 | 1.000 | 7,226,157 | 1.000 | yes |
 | `b3sc` | 401,408 | 404,574 | 1.008 | 403,007 | 1.004 | yes |
-| **Frame** | **37,381,120** | **37,617,065** | **1.006** | **37,598,258** | **1.006** | |
+| **Frame** | **37,381,120** | **37,419,021** | **1.001** | **37,400,206** | **1.001** | |
 
-**Why the stem is slower:** an output element of the stem takes 9 terms, but the engine needs 13 clocks per output element (651,225 cycles for 50,176 elements) because only one write is in flight (I7). All other layers run within 1.6 % of one clock per MAC.
+**Why the stem was slower:** an output element of the stem takes 9 terms, but with one write in flight the engine needed 13 clocks for it (651,225 cycles for 50,176 elements). With overlapping writes every layer runs within 1.6 % of one clock per MAC.
 
 ### 4. Expected on the board (estimate, not measured)
 
@@ -307,7 +307,7 @@ From `vhdl/`, with GHDL 7.
 ```sh
 X=../build/export; W=/tmp/xbuf; mkdir -p $W
 ghdl -a --std=08 --workdir=$W $X/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
-  src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,input_buf,conv_engine_v1,conv_engine_v2}.vhd \
+  src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,pe_lane,window_gen,conv_core_v1,conv_core_v3,weight_rom,input_buf,conv_engine_v1,conv_engine_v2}.vhd \
   src/interface/{sync_fifo,axi_skid,axi_master_rd,axi_master_wr,axi_ddr_master}.vhd \
   tests/models/{axi_mem_model_pkg,axi_mem_model_shared,axi_mem_model}.vhd tests/integration/tb_conv_engine_axi.vhd
 (cd $W && ghdl -e --std=08 --workdir=$W tb_conv_engine_axi)

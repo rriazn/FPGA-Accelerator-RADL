@@ -143,6 +143,23 @@ for s in $SEEDS; do
     for l in tiny_a tiny_b tiny_e k13; do run tb_conv_core_v3 -gG_LAYER=$l -gG_STALL=40 -gG_DDR=true -gG_SEED=$s; done
 done
 
+# v3: conv_engine_v2 with the window core (G_WIN); tiny_f, tiny_g and an input base that is not beat aligned must be refused
+V3="-gG_ENGINE=2 -gG_XBUF=true -gG_WIN=true"
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e tiny_f tiny_g tiny_h; do run tb_conv_engine_v1 $V3 -gG_LAYER=$l; done
+run tb_conv_engine_v1 $V3 -gG_IN_OFF=3 -gG_LAYER=tiny_a
+run tb_conv_engine_v1 $V3 -gG_IN_OFF=16 -gG_LAYER=tiny_b
+for e in 1 2 3; do run tb_conv_engine_v1 $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
+for e in 1 100; do run tb_conv_engine_v1 $V3 -gG_LAYER=tiny_e -gG_ERR_WR=$e; done
+# a layer too big for the buffer reads its words from DDR, also with an error on a read
+for l in tiny_a tiny_b tiny_e; do run tb_conv_engine_v1 $V3 -gG_XBUF_BYTES=16 -gG_LAYER=$l; done
+run tb_conv_engine_v1 $V3 -gG_XBUF_BYTES=16 -gG_LAYER=tiny_e -gG_ERR_RD=7
+# the new layers on the older versions, which can run them
+for l in tiny_f tiny_g tiny_h; do
+    run tb_conv_engine_v1 -gG_LAYER=$l
+    run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=$l
+    run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=$l
+done
+
 # AXI-P1: helpers, FIFO, register slice
 run tb_axi_pkg
 for d in 1 2 3 64; do for s in $SEEDS; do run tb_sync_fifo -gG_DEPTH=$d -gG_SEED=$s; done; done
@@ -192,6 +209,15 @@ if [ $GOLDEN_XBUF -eq 1 ]; then
     done
 fi
 
+# the same with v3 (G_WIN)
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e tiny_f tiny_g tiny_h; do run tb_conv_engine_axi $V3 -gG_LAYER=$l; done
+run tb_conv_engine_axi $V3 -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
+for e in 1 2; do run tb_conv_engine_axi $V3 -gG_LAYER=tiny_b -gG_ERR=$e; done
+run tb_conv_engine_axi $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=3
+run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_RD_LAT_MAX=60
+run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
+if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi
+
 # top level (task 2.3): the same layers driven through the AXI-Lite registers of conv_accel_top
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_LAYER=$l; done
 run tb_conv_accel_top -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
@@ -216,6 +242,15 @@ run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ROM_ERR=3
 run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b
 run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_a -gG_READY_PCT=100 -gG_RD_LAT_MAX=0 -gG_WR_LAT_MAX=0
 if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=b3sc -gG_FRAME=f000; fi
+
+# the same with v3 (G_WIN)
+for l in tiny_a tiny_b tiny_c tiny_d tiny_e tiny_f tiny_g tiny_h; do run tb_conv_accel_top $V3 -gG_LAYER=$l; done
+run tb_conv_accel_top $V3 -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
+for e in 1 2; do run tb_conv_accel_top $V3 -gG_LAYER=tiny_b -gG_ERR=$e; done
+run tb_conv_accel_top $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=3
+run tb_conv_accel_top $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_RD_LAT_MAX=60
+run tb_conv_accel_top $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
+if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi
 
 echo "board $BOARD_ID: $((N - FAILS)) of $N runs passed"
 [ $FAILS -eq 0 ]

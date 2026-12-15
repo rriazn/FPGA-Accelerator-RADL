@@ -127,6 +127,7 @@ entity conv_accel_top is
     G_W_BYTES, G_B_WORDS : positive := 1; -- v2: W_ROM_BYTES and B_ROM_WORDS of quant_pkg
     G_XBUF : boolean := false; -- v2: input buffer (input_buf), see conv_engine_v2
     G_XBUF_BYTES : positive := 262144; -- v2: input buffer capacity, a power of two
+    G_WIN : boolean := false; -- v3: 9 MACs per clock, see conv_engine_v2; needs G_XBUF
     G_RD_FIFO_BEATS : positive := 128 -- read response fifo and credit pool of axi_ddr_master
   );
   port (
@@ -336,7 +337,7 @@ end entity;
   - Otherwise (**DDR fallback**) the layer runs with the per-term x reads above. The core start is still delayed by the sizing clocks.
   - A read error during the fill sets the error flag like any bus error.
   - Tested by `tb_conv_engine_v1`, `tb_conv_engine_axi` and `tb_conv_accel_top` with `-gG_ENGINE=2 -gG_XBUF=true`: the fill beats and bursts are counted, and the fallback is forced with `-gG_XBUF_BYTES=64` or `-gG_IN_OFF=3`.
-- **3×3 window, `G_WIN = true`** (4.2, planned: [window-unroll.md](window-unroll.md)). It needs `G_XBUF = true`.
+- **3×3 window, `G_WIN = true`** (v3, built: [window-unroll.md](window-unroll.md)). It needs `G_XBUF = true`.
   - The build has one core, `conv_core_v3`, 9 taps per clock. `conv_core_v1` and the `R_X_*` path are only in builds without `G_WIN` (U5).
   - A layer over `G_XBUF_BYTES` runs on the same core: `window_gen` reads its tap words from DDR (U2).
   - FY·FX > 9 (U1), a misaligned `in_base` (U2) or `in_lanes` other than 1 and 16 (U11) ends at once with STATUS.error, no reads and no writes.
@@ -479,7 +480,7 @@ Plan: [window-unroll.md](window-unroll.md). It is `conv_core_v1` with 9 taps per
   - `o_term_valid` is 1 only if the window of the term is loaded.
 - **Window not loaded:** the core keeps its term and sends a bubble, `i_ce` stays 1.
 - **Pipeline:** five stages after the term: ROM and window output, operands, products, tree sum, accumulator (U12). All move only with `i_ce`.
-- **Engine:** planned, used by `conv_engine_v2` with `G_WIN = true`. Testbench `tb_conv_core_v3.vhd`.
+- **Engine:** used by `conv_engine_v2` with `G_WIN = true`. Testbench `tb_conv_core_v3.vhd`.
 
 ### `window_gen` (4.2, built)
 
@@ -656,7 +657,7 @@ camus_pkg ─┬─ layer_setup ─ loop_nest ─ addr_gen ─┐
            └─ mac_int8 ───────────────────────────┘
 
 v1 working ─ weight_rom + input_buf in conv_engine_v2 (4.1, built)
-           ─ window_gen + pe_lane in conv_core_v3, conv_engine_v2 with G_WIN (4.2, planned: window-unroll.md)
+           ─ window_gen + pe_lane in conv_core_v3, conv_engine_v2 with G_WIN (4.2, built: window-unroll.md)
            ─ pe_array + layer_sequencer (4.3) ─ pipelining (4.4)
            ─ requant + skip_reader + writeback FUSED (4.6)
 ```

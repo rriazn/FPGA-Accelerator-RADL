@@ -17,6 +17,10 @@
 -- G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects o_error with o_done and compares no values
 -- G_XBUF = true (with G_ENGINE = 2) adds input_buf of G_XBUF_BYTES: when the input fits, the bus carries the fill of
 -- ceil(bytes / beat) input beats in bursts and no other x read, otherwise the per-term x reads (DDR fallback)
+-- Author: Olimjon Mirzayusupov (G_WIN, task 4.2, docs/plans/window-unroll.md): G_WIN = true (with G_ENGINE = 2 and G_XBUF)
+-- tests v3: the fill comes in whole 128-bit words, a layer too big for the buffer reads one word per tap inside the input
+-- and channel block, and a layer that v3 cannot run (tiny_f, tiny_g) must end with the error
+-- flag and without any read or write
 -- Author: Olimjon Mirzayusupov (writes in flight, task 4.2, docs/plans/window-unroll.md U9): AW minus B on the bus gives the
 -- open writes: one at most for conv_engine_v1, at most 8 (the master's limit) for conv_engine_v2, and more than one when
 -- the core gives a result per clock (tiny_e with the input buffer)
@@ -57,7 +61,8 @@ entity tb_conv_engine_axi is
         G_FIFO : positive := 8; -- engine result fifo
         G_SEED : positive := 1;
         G_XBUF : boolean := false; -- v2 with the input buffer
-        G_XBUF_BYTES : positive := 262144 -- its capacity, a power of two
+        G_XBUF_BYTES : positive := 262144; -- its capacity, a power of two
+        G_WIN : boolean := false -- v3: the 3x3 window core
     );
 end entity tb_conv_engine_axi;
 
@@ -95,6 +100,9 @@ architecture sim of tb_conv_engine_axi is
         elsif name = "tiny_c" then return (3, 17, 5, 7, 1, 1, 2, 0, 16, 1, false);
         elsif name = "tiny_d" then return (2, 1, 4, 4, 3, 3, 1, 1, 1, 1, false);
         elsif name = "tiny_e" then return (4, 1, 5, 5, 1, 1, 1, 0, 1, 1, false);
+        elsif name = "tiny_f" then return (2, 3, 7, 7, 5, 5, 1, 2, 16, 16, false); -- 5x5 kernel, v3 refuses it
+        elsif name = "tiny_g" then return (2, 6, 5, 5, 3, 3, 1, 1, 4, 16, false); -- 4 input lanes, v3 refuses them
+        elsif name = "tiny_h" then return (2, 1, 4, 5, 3, 3, 1, 1, 1, 16, false); -- 20 input bytes, 3 beats of 64 bit: half a word is left
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
@@ -112,6 +120,9 @@ architecture sim of tb_conv_engine_axi is
         elsif name = "tiny_c" then return (12345, 4 * 77);
         elsif name = "tiny_d" then return (1, 4);
         elsif name = "tiny_e" then return (40000, 4 * 300);
+        elsif name = "tiny_f" then return (20000, 4 * 10);
+        elsif name = "tiny_g" then return (30001, 4 * 20);
+        elsif name = "tiny_h" then return (35003, 4 * 40);
         end if;
         report "no ROM offset for " & name severity failure;
         return (0, 0);
@@ -149,12 +160,20 @@ architecture sim of tb_conv_engine_axi is
     -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the bus must carry
     constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
     constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES;
-    constant C_FILL_BEATS : natural := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+    -- v3 refuses the layer: kernel or lanes
+    constant C_BAD : boolean := G_WIN and (C_SHAPE.fy * C_SHAPE.fx > TAPS or (C_SHAPE.inl /= 1 and C_SHAPE.inl /= LANES));
+    constant C_WORD_BEATS : positive := LANES / C_BEAT; -- beats of a 128-bit word
 
     function x_beats_exp return natural is
     begin
-        if C_USE_BUF then
-            return C_FILL_BEATS;
+        if C_BAD then
+            return 0;
+        elsif C_USE_BUF and G_WIN then
+            return (C_X_BYTES + LANES - 1) / LANES * C_WORD_BEATS;
+        elsif C_USE_BUF then
+            return (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+        elsif G_WIN then
+            return C_SHAPE.k * ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * count_inside * C_WORD_BEATS;
         end if;
         return C_X_READS;
     end function x_beats_exp;
@@ -239,7 +258,7 @@ begin
                 G_FIFO_DEPTH => G_FIFO,
                 G_W_INIT => G_EXPORT & "/w_rom.mem", G_B_INIT => G_EXPORT & "/b_rom.mem",
                 G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS,
-                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN
             )
             port map (
                 i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -402,7 +421,8 @@ begin
             if m_arvalid = '1' and m_arready = '1' then
                 v_a := to_integer(unsigned(m_araddr));
                 -- only the fill of the input buffer reads bursts, counted by beats
-                check(unsigned(m_arlen) = 0 or (C_USE_BUF and v_a >= C_IN_BASE and v_a < C_W_BASE),
+                check(unsigned(m_arlen) = 0 or (C_USE_BUF and v_a >= C_IN_BASE and v_a < C_W_BASE)
+                      or (G_WIN and unsigned(m_arlen) = C_WORD_BEATS - 1),
                       "an engine read was split or merged");
                 if v_a >= C_OUT_BASE then
                     fail("read from the result region");
@@ -634,6 +654,10 @@ begin
         s_rst <= '0';
         tick;
 
+        if C_BAD then
+            v_exp_valid := (others => false); -- nothing may be written
+        end if;
+
         for run in 1 to G_RUNS loop
             v_run := run;
             v_rd_x := 0;
@@ -676,7 +700,7 @@ begin
             end loop;
             check(s_busy = '0', "busy is still high with done");
             check(axi_stats.get(ST_B) - v_b0 = axi_stats.get(ST_AW) - v_aw0, "o_done before every write response was taken");
-            v_exp_err := (run = 1 and G_ERR > 0) or G_ROM_ERR > 0;
+            v_exp_err := (run = 1 and G_ERR > 0) or G_ROM_ERR > 0 or C_BAD;
             check((s_error = '1') = v_exp_err, "o_error is " & std_logic'image(s_error) & " in run " & integer'image(run));
             compare;
             if G_ENGINE = 2 then
@@ -687,7 +711,7 @@ begin
                 check(v_rd_b = C_OUTS, "bias reads " & integer'image(v_rd_b) & ", expected " & integer'image(C_OUTS));
             end if;
             check(v_rd_x = C_X_EXP, "input beats " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_EXP));
-            check(v_wr_count = C_OUTS, "write bursts " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
+            check(v_wr_count = C_OUTS or (C_BAD and v_wr_count = 0), "write bursts " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
             if G_ENGINE = 1 then
                 check(v_max_open = 1, "v1 had " & integer'image(v_max_open) & " writes in flight");
             else

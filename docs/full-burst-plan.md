@@ -185,7 +185,7 @@ The board measured 176.5 s of wall time per frame; about 0.12 s of that is the A
 | Read bursts in flight | 8, `G_RD_MAX_OUTST` ([:23](../vhdl/src/interface/axi_ddr_master.vhd#L23)) | 1 |
 | Read FIFO credits | 64 beats, `G_RD_FIFO_BEATS` ([:24](../vhdl/src/interface/axi_ddr_master.vhd#L24)) | 1 |
 | Write bursts waiting for B | 8, `G_WR_MAX_OUTST` ([:25](../vhdl/src/interface/axi_ddr_master.vhd#L25)) | 1 |
-| Read streams (ARIDs) | 4 with `G_ID_W = 2` ([conv_accel_top.vhd:23](../vhdl/src/conv_accel_top.vhd#L23)) | 1 |
+| Read streams (ARIDs) | 4 with `G_ID_W = 2` ([conv_accel_top.vhd:25](../vhdl/src/conv_accel_top.vhd#L25)) | 1 |
 | Bytes used per read beat | 8 | 1 (x, w) or 4 (bias) |
 
 The PS side's 16 clocks per read are fixed. What v1 controls is how many reads it needs and how many it keeps in flight.
@@ -294,7 +294,7 @@ The Ultra96 frame is still 13× over the 33 ms deadline. The input buffer remove
 ### 5. Still open
 
 - **Synthesis:** 64 BRAM36 for the 256 KB buffer (*estimate*), plus timing at the target clock.
-- **Board run:** the block design wrappers still build `G_XBUF = false`, which is Roman's v2. Set `G_XBUF => true` in `conv_accel_bd*.vhd` for the 4.1 bitstream (task 5 of [input-buffers.md](plans/input-buffers.md)).
+- **Board run:** open. The block design wrappers build v3 since 2026-12-15. Set `G_WIN => false` in `conv_accel_bd*.vhd` for the 4.1 bitstream, and `G_XBUF => false` too for v2 (task 5 of [input-buffers.md](plans/input-buffers.md)).
 - **Writes:** one single-beat write in flight (I7). This is the largest remaining DDR cost in the estimate above: 1.2 M clocks per frame on the ZedBoard, 4.3 M on the Ultra96.
 - **Sweep across layer sizes** (section 8 of [input-buffers.md](plans/input-buffers.md)).
 

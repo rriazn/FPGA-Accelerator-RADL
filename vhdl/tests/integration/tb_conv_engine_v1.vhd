@@ -13,6 +13,10 @@
 -- input fits and its base is beat aligned the model must see one sequential fill of ceil(bytes / beat) beats in commands
 -- of up to 256 beats and no other x read, otherwise (G_XBUF_BYTES too small, or G_IN_OFF not beat aligned) the per-term
 -- x reads of v2 (DDR fallback); G_IN_OFF moves the input base by that many bytes
+-- Author: Olimjon Mirzayusupov (G_WIN, task 4.2, docs/plans/window-unroll.md): G_WIN = true (with G_ENGINE = 2 and G_XBUF)
+-- tests v3: the fill comes in whole 128-bit words, a layer too big for the buffer reads one word per tap inside the input
+-- and channel block, and a layer that v3 cannot run (tiny_f, tiny_g, or G_IN_OFF not beat aligned) must end with the error
+-- flag and without any read or write
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd tests/integration/tb_conv_engine_v1.vhd
 -- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=tiny_b
@@ -45,6 +49,7 @@ entity tb_conv_engine_v1 is
         G_FIFO : positive := 8;
         G_XBUF : boolean := false; -- v2 with the input buffer
         G_XBUF_BYTES : positive := 262144; -- its capacity, a power of two
+        G_WIN : boolean := false; -- v3: the 3x3 window core
         G_IN_OFF : natural := 0 -- input base offset in bytes, not beat aligned means DDR fallback
     );
 end entity tb_conv_engine_v1;
@@ -80,6 +85,9 @@ architecture sim of tb_conv_engine_v1 is
         elsif name = "tiny_c" then return (3, 17, 5, 7, 1, 1, 2, 0, 16, 1, false); -- 1x1, raw layout out
         elsif name = "tiny_d" then return (2, 1, 4, 4, 3, 3, 1, 1, 1, 1, false);
         elsif name = "tiny_e" then return (4, 1, 5, 5, 1, 1, 1, 0, 1, 1, false); -- one result per MAC, stresses the result fifo
+        elsif name = "tiny_f" then return (2, 3, 7, 7, 5, 5, 1, 2, 16, 16, false); -- 5x5 kernel, v3 refuses it
+        elsif name = "tiny_g" then return (2, 6, 5, 5, 3, 3, 1, 1, 4, 16, false); -- 4 input lanes, v3 refuses them
+        elsif name = "tiny_h" then return (2, 1, 4, 5, 3, 3, 1, 1, 1, 16, false); -- 20 input bytes, 3 beats of 64 bit: half a word is left
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
@@ -97,6 +105,9 @@ architecture sim of tb_conv_engine_v1 is
         elsif name = "tiny_c" then return (12345, 4 * 77);
         elsif name = "tiny_d" then return (1, 4);
         elsif name = "tiny_e" then return (40000, 4 * 300);
+        elsif name = "tiny_f" then return (20000, 4 * 10);
+        elsif name = "tiny_g" then return (30001, 4 * 20);
+        elsif name = "tiny_h" then return (35003, 4 * 40);
         end if;
         report "no ROM offset for " & name severity failure;
         return (0, 0);
@@ -133,12 +144,21 @@ architecture sim of tb_conv_engine_v1 is
     -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the model must see
     constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
     constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES and C_IN_ADDR mod C_BEAT = 0;
-    constant C_FILL_BEATS : natural := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+    -- v3 refuses the layer: kernel, lanes or alignment
+    constant C_BAD : boolean := G_WIN and (C_SHAPE.fy * C_SHAPE.fx > TAPS or (C_SHAPE.inl /= 1 and C_SHAPE.inl /= LANES)
+                                           or C_IN_ADDR mod C_BEAT /= 0);
+    constant C_WORD_BEATS : positive := LANES / C_BEAT; -- beats of a 128-bit word
 
     function x_beats_exp return natural is
     begin
-        if C_USE_BUF then
-            return C_FILL_BEATS;
+        if C_BAD then
+            return 0;
+        elsif C_USE_BUF and G_WIN then
+            return (C_X_BYTES + LANES - 1) / LANES * C_WORD_BEATS;
+        elsif C_USE_BUF then
+            return (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+        elsif G_WIN then
+            return C_SHAPE.k * ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * count_inside * C_WORD_BEATS;
         end if;
         return C_X_READS;
     end function x_beats_exp;
@@ -205,7 +225,7 @@ begin
                 G_FIFO_DEPTH => G_FIFO,
                 G_W_INIT => G_EXPORT & "/w_rom.mem", G_B_INIT => G_EXPORT & "/b_rom.mem",
                 G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS,
-                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN
             )
             port map (
                 i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -350,8 +370,8 @@ begin
             v_p_rd_v := s_rd_cmd_valid; v_p_rd_r := s_rd_cmd_ready; v_p_rd_a := s_rd_cmd_addr;
             v_p_wc_v := s_wr_cmd_valid; v_p_wc_r := s_wr_cmd_ready; v_p_wc_a := s_wr_cmd_addr;
             v_p_wd_v := s_wr_data_valid; v_p_wd_r := s_wr_data_ready; v_p_wd := s_wr_data; v_p_wstrb := s_wr_strb;
-            assert (s_rd_cmd_valid = '0' or s_rd_cmd_len = 0 or C_USE_BUF) and s_wr_cmd_len = 0
-                report "only the fill of the input buffer issues multi beat commands" severity failure;
+            assert (s_rd_cmd_valid = '0' or s_rd_cmd_len = 0 or C_USE_BUF or (G_WIN and s_rd_cmd_len = C_WORD_BEATS - 1)) and s_wr_cmd_len = 0
+                report "only the fill of the input buffer and the words of v3 are multi beat commands" severity failure;
             assert s_wr_last = '1' or s_wr_data_valid = '0' report "wlast is not set on a single beat" severity failure;
 
             -- read channel: one command at a time, its beats one by one after a random latency each
@@ -648,6 +668,10 @@ begin
         s_rst <= '0';
         tick;
 
+        if C_BAD then
+            v_exp_valid := (others => false); -- nothing may be written
+        end if;
+
         for run in 1 to G_RUNS loop
             v_run := run;
             v_rd_count := 0; v_rd_x := 0; v_rd_w := 0; v_rd_b := 0; v_wr_count := 0;
@@ -686,7 +710,7 @@ begin
             -- the values read now are those of the clock in which o_done was high
             check(s_busy = '0', "busy is still high with done");
             check(v_rphase = 0 and v_wphase = 0 and not v_have_cmd and not v_have_data, "done while a transfer is pending");
-            v_exp_err := (run = 1 and (G_ERR_RD > 0 or G_ERR_WR > 0)) or G_ROM_ERR > 0;
+            v_exp_err := (run = 1 and (G_ERR_RD > 0 or G_ERR_WR > 0)) or G_ROM_ERR > 0 or C_BAD;
             check((s_error = '1') = v_exp_err, "o_error is " & std_logic'image(s_error) & " in run " & integer'image(run));
             compare;
             if G_ENGINE = 2 then
@@ -697,8 +721,8 @@ begin
                 check(v_rd_b = C_OUTS, "bias reads " & integer'image(v_rd_b) & ", expected " & integer'image(C_OUTS));
             end if;
             check(v_rd_x = C_X_EXP, "input beats " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_EXP));
-            check(v_wr_count = C_OUTS, "write commands " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
-            check(to_integer(s_cycles) > C_TERMS, "o_cycles " & integer'image(to_integer(s_cycles)) & " is not above the MAC count");
+            check(v_wr_count = C_OUTS or (C_BAD and v_wr_count = 0), "write commands " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
+            check(to_integer(s_cycles) > C_TERMS or C_BAD or (G_WIN and to_integer(s_cycles) > C_TERMS / TAPS), "o_cycles " & integer'image(to_integer(s_cycles)) & " is not above the MAC count");
             report G_LAYER & " run " & integer'image(run) & ": " & integer'image(v_wr_count) & " results, " & integer'image(v_rd_x) & " x, "
                    & integer'image(v_rd_w) & " w and " & integer'image(v_rd_b) & " bias reads, " & integer'image(to_integer(s_cycles))
                    & " cycles for " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(s_error)

@@ -10,6 +10,8 @@
 -- the master port widths come from camus_pkg (BOARD), the AXI ID width must match the PS HP port or be narrower
 -- Author: Olimjon Mirzayusupov (input buffer): G_XBUF and G_XBUF_BYTES go to conv_engine_v2 (task 4.1, option A,
 -- docs/plans/input-buffers.md); G_RD_FIFO_BEATS is the read credit pool, 128 beats keep the fill bursts going
+-- Author: Olimjon Mirzayusupov (3x3 window): G_WIN makes it v3 (task 4.2, docs/plans/window-unroll.md); VERSION stays 2, it
+-- says where the weights are
 -- against the HP port latency
 library ieee;
 use ieee.std_logic_1164.all;
@@ -29,6 +31,7 @@ entity conv_accel_top is
         G_B_WORDS : positive := 1; -- v2: B_ROM_WORDS
         G_XBUF : boolean := false; -- v2: input buffer, ignored for v1
         G_XBUF_BYTES : positive := 262144; -- v2: input buffer capacity, a power of two
+        G_WIN : boolean := false; -- v3: 9 MACs per clock (conv_core_v3 in conv_engine_v2), needs G_XBUF
         G_RD_FIFO_BEATS : positive := 128 -- read response fifo of the master, also its credit pool
     );
     port (
@@ -158,7 +161,7 @@ begin
             generic map (
                 G_FIFO_DEPTH => G_FIFO_DEPTH,
                 G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS,
-                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN
             )
             port map (
                 i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,

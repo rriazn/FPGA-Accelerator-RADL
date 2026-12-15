@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **ready to build, nothing built.** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, task 1 of 10 is done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -24,7 +24,7 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 
 | Part | Today | 4.2 | Task |
 |---|---|---|---|
-| `input_buf` | gives 1 byte per clock ([input_buf.vhd:86](../../vhdl/src/compute-engine/input_buf.vhd#L86)); a word is one AXI beat, 64 or 128 bit | also gives the whole word; always 128 bit | 1 |
+| `input_buf` | gives 1 byte per clock ([input_buf.vhd:89](../../vhdl/src/compute-engine/input_buf.vhd#L89)); a word is one AXI beat, 64 or 128 bit | also gives the whole word; always 128 bit | 1 |
 | `weight_rom` | array of bytes, 1 weight per clock ([weight_rom.vhd:29](../../vhdl/src/compute-engine/weight_rom.vhd#L29)) | array of 128-bit words, 9 weights per clock | 2 |
 | MAC | `mac_int8`, one product and the accumulator | new `pe_lane`: 9 products, adder tree, accumulator | 3 |
 | Window | none, the core asks for one x per term | new `window_gen`: 9 taps per clock | 4 |
@@ -160,7 +160,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 - **Baseline:** `tests/run_axi_regression.sh --quick` passes 119 of 119 runs on each board, about 12 minutes with both in parallel. The 4.1 stem takes 651,225 cycles (ZedBoard), the reference for task 6.
 - **ROM images:** the regression needs `w_rom.mem`, `b_rom.mem` and `rom_map.txt` in `build/export`. `python/export.py` writes them ([software.md:79](../software.md#L79)); the folder on Olim's machine is older and has none. A fresh run of the script gave 76,432 weights and 336 biases, the sizes in `quant_pkg`, and the same layer weights as the old folder.
 - **Never synthesized:** v2 and 4.1. Olim runs Vivado later, so 4.2 is built in simulation first. The first Vivado run has to answer two questions before any timing work on 4.2:
-  - Do `input_buf` and `weight_rom` land in block RAM (64 + about 20 BRAM36)?
+  - Do `input_buf` and `weight_rom` land in block RAM (64 + about 20 BRAM36)? Yosys 0.64 says yes for `input_buf`: 60 RAMB36 at 128 bit, for both chips. `weight_rom` is not checked yet.
   - Does 4.1 meet 10 ns?
 - **Other branches:** nothing to merge. `full-burst` holds the same commits.
 
@@ -173,7 +173,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 
 | # | Build | Files | Done when |
 |---|---|---|---|
-| 1 | Word output | `input_buf`, `tb_input_buf` | word reads match at `G_DATA_W` = 128, byte reads as before |
+| 1 | Word output. **Done 2026-12-15.** | `input_buf`, `tb_input_buf` | word reads match at `G_DATA_W` = 128, byte reads as before. The word is raw RAM data, defined only for an address inside the buffer |
 | 2 | 9-byte read | `weight_rom`, `tb_weight_rom` | all start offsets 0 to 15, the last kernel and reads past the end match the image |
 | 3 | 9-tap lane | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls and the int8 extremes |
 | 4 | Window loader | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below |

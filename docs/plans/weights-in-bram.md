@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Status 2026-11-28: plan only, nothing implemented. Owner: Roman (weights). The input line buffers of 4.1 are Olim's part and not in this plan.
+Status 2026-12-15: implemented and passing in simulation; Task 7 (synthesis, board run) is open. Owner: Roman (weights). The input line buffers of 4.1 are Olim's part and not in this plan.
 
 **Goal:** v2 of the accelerator: all conv weights and biases sit in on-chip ROMs initialized at synthesis from `.mem` files, so the engine reads only the input `x` from DDR (v1 reads `x`, `w` and the bias per MAC).
 
@@ -308,8 +308,10 @@ v1 needs about 45 clocks of logic plus about 230 ns of DDR wait per MAC ([addr-g
 1. **ROM checksum (proposal).** A read-only register with a checksum of the ROM image (generated into `quant_pkg`), compared by the driver with `w_rom.mem`, would turn a stale bitstream (review focus 1) into a clear error instead of wrong logits. Not part of the tasks above.
 2. **Merge with the line buffers.** Olim's input line buffers replace the `R_X_*` path of the same engine. Agree who edits `conv_engine_v2.vhd` first; the weight side touches only the `w`/`b` ports and the error flag.
 3. **Re-banking for 4.2/4.3.** The byte-wide ROM gives one weight per clock. The 9-tap and 16-lane steps need a new image layout from `export.py` and the banked `weight_store` of `vhdl-modules.md`; W_BASE/B_BASE stay offsets.
+   - **4.2 settled (2026-12-14):** no new layout. A 9-byte read from the existing image serves the 9 taps ([window-unroll.md](window-unroll.md), U3).
+   - **4.3:** still needs per-lane banks. The 9-byte reader is not reused there: aligned 72-bit kernel words need no byte shifter.
 4. **Ultra96.** BRAM count and the ROM path are checked on the ZedBoard only; repeat Task 7 steps 2 and 3 for the Ultra96 wrapper.
 
 ## Result
 
-Not run yet.
+Simulation: passes in the regression on both boards ([input-buffers.md, section 12](input-buffers.md#12-result-of-tasks-1-to-3-simulation)). Synthesis and board: not run yet.

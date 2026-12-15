@@ -2,6 +2,7 @@
 -- self-checking unit testbench for input_buf, a reference byte array models the RAM and the one clock read
 -- every clock compares o_rd_data with the model: fill and pipelined readback, hold with i_rd_en = 0,
 -- out of range reads, rewrite of half the beats, random reads, writes and reads to different beats in one clock
+-- o_rd_word is compared in the same clocks with the whole beat around the byte address, only for in range reads
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> src/camus_pkg.vhd src/compute-engine/input_buf.vhd tests/unit/compute-engine/tb_input_buf.vhd
 -- ghdl -e --std=08 --workdir=<dir> tb_input_buf
@@ -38,6 +39,7 @@ architecture sim of tb_input_buf is
     signal s_rd_en : std_logic := '0';
     signal s_rd_addr : addr_t := (others => '0');
     signal s_rd_data : act_t;
+    signal s_rd_word : beat_t;
     signal s_finished : boolean := false;
 begin
 
@@ -64,7 +66,8 @@ begin
             i_wr_data => s_wr_data,
             i_rd_en => s_rd_en,
             i_rd_addr => s_rd_addr,
-            o_rd_data => s_rd_data
+            o_rd_data => s_rd_data,
+            o_rd_word => s_rd_word
         );
 
     stim : process
@@ -74,6 +77,7 @@ begin
         variable v_seed2 : positive := 1;
         variable v_r : real;
         variable v_checks : natural := 0;
+        variable v_word_checks : natural := 0;
         variable v_errors : natural := 0;
         variable v_test : natural := 0;
         -- reference RAM content
@@ -84,6 +88,9 @@ begin
         variable v_exp_test : natural := 0;
         variable v_exp_hold : natural := 0;
         variable v_exp_valid : boolean := false;
+        -- model of o_rd_word, only defined after an in range read
+        variable v_exp_word : beat_t := (others => '0');
+        variable v_exp_word_ok : boolean := false;
         variable v_perm : integer_vector(0 to C_DEPTH - 1);
         variable v_n, v_j, v_tmp, v_a, v_b, v_nz : natural;
         variable v_prev_a : integer;
@@ -138,7 +145,19 @@ begin
             return v_ref(to_integer(addr));
         end function ref_byte;
 
-        -- o_rd_data against the model, called in the delta of a rising edge, so it still shows the previous edge
+        -- the beat around an in range byte address, its lowest byte in bits 7 to 0
+        impure function ref_word(addr : addr_t) return beat_t is
+            variable v : beat_t;
+            variable v_base : natural;
+        begin
+            v_base := (to_integer(addr) / C_BEAT_BYTES) * C_BEAT_BYTES;
+            for j in 0 to C_BEAT_BYTES - 1 loop
+                v(8 * j + 7 downto 8 * j) := v_ref(v_base + j);
+            end loop;
+            return v;
+        end function ref_word;
+
+        -- both outputs against the model, called in the delta of a rising edge, so it still shows the previous edge
         procedure check_out is
         begin
             if not v_exp_valid then
@@ -154,6 +173,20 @@ begin
                         & ": got 0x" & to_hstring(std_logic_vector(s_rd_data))
                         & ", expected 0x" & to_hstring(v_exp)
                         severity error;
+                end if;
+            end if;
+            if v_exp_word_ok then
+                v_word_checks := v_word_checks + 1;
+                if s_rd_word /= v_exp_word then
+                    v_errors := v_errors + 1;
+                    if v_errors <= C_MAX_REPORTS then
+                        report "test " & integer'image(v_exp_test)
+                            & ", word at addr 0x" & to_hstring(std_logic_vector(v_exp_addr))
+                            & ", held " & integer'image(v_exp_hold) & " clocks"
+                            & ": got 0x" & to_hstring(s_rd_word)
+                            & ", expected 0x" & to_hstring(v_exp_word)
+                            severity error;
+                    end if;
                 end if;
             end if;
         end procedure check_out;
@@ -175,6 +208,10 @@ begin
                 v_exp_test := v_test;
                 v_exp_hold := 0;
                 v_exp_valid := true;
+                v_exp_word_ok := rd_addr < G_BYTES;
+                if v_exp_word_ok then
+                    v_exp_word := ref_word(rd_addr);
+                end if;
             else
                 v_exp_hold := v_exp_hold + 1;
             end if;
@@ -340,9 +377,9 @@ begin
         idle(rand_in);
         idle(rand_in);
 
-        report "checks: " & integer'image(v_checks);
+        report "checks: " & integer'image(v_checks) & " bytes, " & integer'image(v_word_checks) & " words";
         report "errors: " & integer'image(v_errors);
-        if v_errors > 0 then
+        if v_errors > 0 or v_word_checks = 0 then
             report "FAIL" severity failure;
         else
             report "PASS";

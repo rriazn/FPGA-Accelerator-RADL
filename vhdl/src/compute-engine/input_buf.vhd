@@ -6,6 +6,8 @@
 -- the byte shows up in the next clock, i_rd_en = 0 holds it
 -- a byte address at or above G_BYTES reads 0, compared before any to_integer; top and left padding addresses wrap
 -- high and land there, right and bottom padding addresses may read real bytes, the core ignores x at padding anyway
+-- o_rd_word is the whole beat around the sampled byte address, with the same timing, for window_gen (task 4.2,
+-- docs/plans/window-unroll.md); it is raw RAM data, so it is only defined for a byte address below G_BYTES
 -- G_BYTES must be a power of two of at least one beat; no reset, datapath only
 library ieee;
 use ieee.numeric_std.all;
@@ -25,7 +27,8 @@ entity input_buf is
         i_wr_data : in std_logic_vector(G_DATA_W-1 downto 0);
         i_rd_en : in std_logic;
         i_rd_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset
-        o_rd_data : out act_t
+        o_rd_data : out act_t;
+        o_rd_word : out std_logic_vector(G_DATA_W-1 downto 0) -- byte 0 of the beat in bits 7 to 0
     );
 end entity input_buf;
 
@@ -109,4 +112,6 @@ begin
         end if;
         o_rd_data <= v;
     end process;
+
+    o_rd_word <= s_word;
 end architecture rtl;

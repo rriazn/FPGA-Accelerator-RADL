@@ -391,7 +391,8 @@ entity input_buf is
     i_wr_data : in std_logic_vector(G_DATA_W-1 downto 0);
     i_rd_en : in std_logic; -- 1 samples the address, 0 holds the output
     i_rd_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset
-    o_rd_data : out act_t -- clock after i_rd_en, 0 if i_rd_addr >= G_BYTES
+    o_rd_data : out act_t; -- clock after i_rd_en, 0 if i_rd_addr >= G_BYTES
+    o_rd_word : out std_logic_vector(G_DATA_W-1 downto 0) -- the whole beat, same timing, only defined if i_rd_addr < G_BYTES
   );
 end entity;
 ```
@@ -400,9 +401,8 @@ end entity;
 - **Out-of-range reads:** the beat index uses only the low address bits, so the array is never indexed out of range. The full address is compared with `G_BYTES` before any `to_integer`, and padding addresses, which wrap high, read 0.
 - **Byte select:** a loop with constant slice bounds, as in `conv_engine_v1`.
 - **Inference:** `ram_style = "block"`. At 256 KB it needs 64 BRAM36 (*estimate*: 16,384 × 128 bit on the Ultra96, 32,768 × 64 bit on the ZedBoard). Not synthesized yet.
-- **4.2 (planned, [window-unroll.md](window-unroll.md) U6):**
-  - instantiated with `G_DATA_W` = 128 on both boards; the engine packs the ZedBoard's beats into words;
-  - one new output, the whole word, for `window_gen`.
+- **4.2 ([window-unroll.md](window-unroll.md) U6):** `o_rd_word` is built, for `window_gen`.
+  - Planned: the engine instantiates the buffer with `G_DATA_W` = 128 on both boards and packs the ZedBoard's beats into words.
 
 ### `weight_store` (4.1, target design 4.3, not used by v2)
 

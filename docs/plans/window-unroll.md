@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **in progress, task 1 of 10 is done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, tasks 1 and 2 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -25,7 +25,7 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | Part | Today | 4.2 | Task |
 |---|---|---|---|
 | `input_buf` | gives 1 byte per clock ([input_buf.vhd:89](../../vhdl/src/compute-engine/input_buf.vhd#L89)); a word is one AXI beat, 64 or 128 bit | also gives the whole word; always 128 bit | 1 |
-| `weight_rom` | array of bytes, 1 weight per clock ([weight_rom.vhd:29](../../vhdl/src/compute-engine/weight_rom.vhd#L29)) | array of 128-bit words, 9 weights per clock | 2 |
+| `weight_rom` | array of bytes, 1 weight per clock | two banks of 8-byte words, 9 weights per clock ([weight_rom.vhd:37](../../vhdl/src/compute-engine/weight_rom.vhd#L37)) | 2 |
 | MAC | `mac_int8`, one product and the accumulator | new `pe_lane`: 9 products, adder tree, accumulator | 3 |
 | Window | none, the core asks for one x per term | new `window_gen`: 9 taps per clock | 4 |
 | `addr_gen` | weight pointer + 1 per term ([addr_gen.vhd:95](../../vhdl/src/compute-engine/addr_gen.vhd#L95)) | a generic: + FY·FX per input channel | 5 |
@@ -71,7 +71,7 @@ flowchart LR
 - **Lockstep assert (U10):** the window's (k, oy, ox, c) must equal the core's at every term.
 
 **`weight_rom`**
-- Bytes [a, a + 9) come from words a/16 and a/16 + 1, through both ROM ports and a byte shift. Bytes past the image read 0.
+- Two banks of 8-byte words: bytes 0 to 7 of every 16 in the even bank, 8 to 15 in the odd one. Bytes [a, a + 9) touch at most one word of each bank, so one port per bank and a byte rotation give them. Bytes past the image read 0.
 - The byte output is byte 0 of the same read, so builds with `conv_core_v1` keep working.
 - Bytes after the kernel belong to the next kernel. They meet taps that are 0.
 
@@ -101,7 +101,7 @@ flowchart LR
 - The layer is done when the core is done, the FIFO is empty and the counter is 0.
 - The master issues no burst while 8 wait for B ([axi_master_wr.vhd:145](../../vhdl/src/interface/axi_master_wr.vhd#L145)), and one more command can wait in its slot. So the counter runs 0 to 15, with an overflow assert.
 
-**Resources** (*estimate*): 9 DSP48 instead of 1, 2,304 FF for the window registers, the same BRAM as 4.1 (64 BRAM36 for `input_buf`, about 20 for `weight_rom`, now with both ports read).
+**Resources** (*estimate*): 9 DSP48 instead of 1, 2,304 FF for the window registers, about the same BRAM as 4.1. Yosys counts 60 RAMB36 for `input_buf` (64 before) and 18 for `weight_rom` (17 before). The 9-byte read adds about 750 LUTs.
 
 ## 4. Writes: overlap now, bursts in 4.3
 
@@ -142,7 +142,7 @@ A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 |---|---|---|
 | U1 | A kernel with more than 9 taps? (2026-12-14) | **STATUS.error**, no result. The supported range is FY·FX ≤ 9 from v3 on. |
 | U2 | An input over 256 KB, or `in_base` not beat aligned? (2026-12-14, revised 2026-12-15) | **Over 256 KB: DDR fallback through `window_gen`.** **Not beat aligned: STATUS.error.** The C side aligns its buffers to 64 B ([board_platform.c:38](../../c/board_platform.c#L38)), so only a testbench produces it. 4.1 keeps [I6](input-buffers.md#L362). |
-| U3 | How do 9 weights per clock come out of the ROM? (2026-12-14) | **Unaligned 9-byte read** from the existing image. No new image layout in 4.2; it changes once, in 4.3. |
+| U3 | How do 9 weights per clock come out of the ROM? (2026-12-14) | **Unaligned 9-byte read** from the existing image, through an even and an odd bank (2026-12-15; first planned as one ROM read through two ports, which relies on the tool sharing it). No new image layout in 4.2; it changes once, in 4.3. |
 | U4 | Who builds 4.2? (2026-12-14) | **Olim, all of it**, the `weight_rom` port included. |
 | U5 | Where does 4.2 go in the RTL? (2026-12-15) | A generic **`G_WIN` on `conv_engine_v2`**, as [I1](input-buffers.md#L357), with one core per build. |
 | U6 | Word width of `input_buf`? (2026-12-15) | **128 bit on both boards**, so a tap costs one read on the ZedBoard too. One beat packer serves the fill and the DDR path. |
@@ -160,7 +160,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 - **Baseline:** `tests/run_axi_regression.sh --quick` passes 119 of 119 runs on each board, about 12 minutes with both in parallel. The 4.1 stem takes 651,225 cycles (ZedBoard), the reference for task 6.
 - **ROM images:** the regression needs `w_rom.mem`, `b_rom.mem` and `rom_map.txt` in `build/export`. `python/export.py` writes them ([software.md:79](../software.md#L79)); the folder on Olim's machine is older and has none. A fresh run of the script gave 76,432 weights and 336 biases, the sizes in `quant_pkg`, and the same layer weights as the old folder.
 - **Never synthesized:** v2 and 4.1. Olim runs Vivado later, so 4.2 is built in simulation first. The first Vivado run has to answer two questions before any timing work on 4.2:
-  - Do `input_buf` and `weight_rom` land in block RAM (64 + about 20 BRAM36)? Yosys 0.64 says yes for `input_buf`: 60 RAMB36 at 128 bit, for both chips. `weight_rom` is not checked yet.
+  - Do `input_buf` and `weight_rom` land in block RAM (64 + about 20 BRAM36)? Yosys 0.64 says yes for both, on both chips: 60 RAMB36 for `input_buf`, 18 RAMB36 and one RAMB18 for `weight_rom`.
   - Does 4.1 meet 10 ns?
 - **Other branches:** nothing to merge. `full-burst` holds the same commits.
 
@@ -174,7 +174,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | # | Build | Files | Done when |
 |---|---|---|---|
 | 1 | Word output. **Done 2026-12-15.** | `input_buf`, `tb_input_buf` | word reads match at `G_DATA_W` = 128, byte reads as before. The word is raw RAM data, defined only for an address inside the buffer |
-| 2 | 9-byte read | `weight_rom`, `tb_weight_rom` | all start offsets 0 to 15, the last kernel and reads past the end match the image |
+| 2 | 9-byte read. **Done 2026-12-15.** | `weight_rom`, `tb_weight_rom`, `TAPS` in `camus_pkg` | every byte address of the image, the last kernel and reads past the end match the image |
 | 3 | 9-tap lane | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls and the int8 extremes |
 | 4 | Window loader | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below |
 | 5 | Core | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny layers with random stalls, no lockstep assert, no hang on the last result |
@@ -201,5 +201,5 @@ Checked on 2026-12-15, code at `2f8d083`:
 ## 9. What carries into 4.3
 
 - `pe_array` is 16 `pe_lane`s on the same `window_gen` output.
-- **The 9-byte reader of U3 does not carry over.** 16 byte shifters would cost about 5 k LUTs (*estimate*) and both ports of every bank. 4.3 needs a new image layout with one bank per lane anyway ([weights-in-bram.md:310](weights-in-bram.md#L310)).
+- **The 9-byte reader of U3 does not carry over.** 16 byte rotations would cost about 5 k LUTs (*estimate*). 4.3 needs a new image layout with one bank per lane anyway ([weights-in-bram.md:310](weights-in-bram.md#L310)).
 - Writes become one 64 B burst per output pixel ([I7](input-buffers.md#L363)). The loop order is decided there ([spec open point 3](architecture-spec.md#L112)).

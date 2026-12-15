@@ -16,6 +16,8 @@ package camus_pkg is
     constant AXI_DATA_W : natural := AXI_DATA_W_BY_BOARD(BOARD); -- width of the AXI data port (HP port), set by BOARD
     -- Widths shared by all modules
     constant LANES : natural := 16; -- channels per block in the [C/16][H][W][16] layout, one output channel per PE lane
+    -- Author: Olimjon Mirzayusupov (TAPS, task 4.2)
+    constant TAPS : natural := 9; -- MACs per lane and clock, one 3x3 window; a smaller kernel uses the first fy * fx
     constant ACT_W : natural := 8; -- activation and weight width, int8 with zero point 0
     constant ACC_W : natural := 32; -- accumulator width, int32 as in quantize.py (observed |acc| < 2^17)
     constant MULT_W : natural := 16; -- requant multiplier m0 width

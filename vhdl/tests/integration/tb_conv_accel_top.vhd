@@ -9,6 +9,10 @@
 -- G_ENGINE = 2 builds the top level with conv_engine_v2 and checks VERSION (0 for v1, 2 for v2); the weight and bias regions of
 -- the model stay empty, W_BASE and B_BASE are written as ROM byte offsets, the bus must see no w or bias reads, G_ERR = 1 hits
 -- the first input beat, G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects STATUS.error with done and compares no values
+-- Author: Olimjon Mirzayusupov (G_WIN, task 4.2, docs/plans/window-unroll.md): G_WIN = true (with G_ENGINE = 2 and G_XBUF)
+-- tests v3: the fill comes in whole 128-bit words, a layer too big for the buffer reads one word per tap inside the input
+-- and channel block, and a layer that v3 cannot run (tiny_f, tiny_g) must end with the error
+-- flag and without any read or write
 -- Author: Olimjon Mirzayusupov (input buffer): G_XBUF = true (with G_ENGINE = 2) builds the top level with input_buf of
 -- G_XBUF_BYTES; when the input fits, the AR count is that of the fill (commands of 256 beats from IN_BASE, split by the
 -- master at 4 KB and AXI_MAX_BURST), otherwise the per-term x reads (DDR fallback)
@@ -47,7 +51,8 @@ entity tb_conv_accel_top is
         G_FIFO : positive := 8; -- engine result fifo
         G_SEED : positive := 1;
         G_XBUF : boolean := false; -- v2 with the input buffer
-        G_XBUF_BYTES : positive := 262144 -- its capacity, a power of two
+        G_XBUF_BYTES : positive := 262144; -- its capacity, a power of two
+        G_WIN : boolean := false -- v3: the 3x3 window core
     );
 end entity tb_conv_accel_top;
 
@@ -106,6 +111,9 @@ architecture sim of tb_conv_accel_top is
         elsif name = "tiny_c" then return (3, 17, 5, 7, 1, 1, 2, 0, 16, 1, false);
         elsif name = "tiny_d" then return (2, 1, 4, 4, 3, 3, 1, 1, 1, 1, false);
         elsif name = "tiny_e" then return (4, 1, 5, 5, 1, 1, 1, 0, 1, 1, false);
+        elsif name = "tiny_f" then return (2, 3, 7, 7, 5, 5, 1, 2, 16, 16, false); -- 5x5 kernel, v3 refuses it
+        elsif name = "tiny_g" then return (2, 6, 5, 5, 3, 3, 1, 1, 4, 16, false); -- 4 input lanes, v3 refuses them
+        elsif name = "tiny_h" then return (2, 1, 4, 5, 3, 3, 1, 1, 1, 16, false); -- 20 input bytes, 3 beats of 64 bit: half a word is left
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
@@ -123,6 +131,9 @@ architecture sim of tb_conv_accel_top is
         elsif name = "tiny_c" then return (12345, 4 * 77);
         elsif name = "tiny_d" then return (1, 4);
         elsif name = "tiny_e" then return (40000, 4 * 300);
+        elsif name = "tiny_f" then return (20000, 4 * 10);
+        elsif name = "tiny_g" then return (30001, 4 * 20);
+        elsif name = "tiny_h" then return (35003, 4 * 40);
         end if;
         report "no ROM offset for " & name severity failure;
         return (0, 0);
@@ -160,18 +171,28 @@ architecture sim of tb_conv_accel_top is
     -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the bus must carry
     constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
     constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES;
-    constant C_FILL_BEATS : natural := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+    -- v3 refuses the layer: kernel or lanes
+    constant C_BAD : boolean := G_WIN and (C_SHAPE.fy * C_SHAPE.fx > TAPS or (C_SHAPE.inl /= 1 and C_SHAPE.inl /= LANES));
+    constant C_WORD_BEATS : positive := LANES / C_BEAT; -- beats of a 128-bit word
 
     -- AR bursts on the bus for the input: the fill (commands of up to 256 beats, split at 4 KB and AXI_MAX_BURST),
     -- or one single beat read per term
     function x_ars_exp return natural is
         variable v_addr, v_left, v_cmd, v_n, v_ars : natural;
     begin
-        if not C_USE_BUF then
+        if C_BAD then
+            return 0;
+        elsif G_WIN and not C_USE_BUF then
+            return C_SHAPE.k * ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * count_inside; -- one burst per word
+        elsif not C_USE_BUF then
             return C_X_READS;
         end if;
         v_addr := C_IN_BASE;
-        v_left := C_FILL_BEATS;
+        if G_WIN then
+            v_left := (C_X_BYTES + LANES - 1) / LANES * C_WORD_BEATS;
+        else
+            v_left := (C_X_BYTES + C_BEAT - 1) / C_BEAT;
+        end if;
         v_ars := 0;
         while v_left > 0 loop
             v_cmd := minimum(v_left, 256);
@@ -250,7 +271,8 @@ begin
             G_W_BYTES => W_ROM_BYTES,
             G_B_WORDS => B_ROM_WORDS,
             G_XBUF => G_XBUF,
-            G_XBUF_BYTES => G_XBUF_BYTES
+            G_XBUF_BYTES => G_XBUF_BYTES,
+            G_WIN => G_WIN
         )
         port map (
             aclk => s_clk, aresetn => s_aresetn,
@@ -664,6 +686,10 @@ begin
         lite_write(A_VERSION, x"FFFFFFFF");
         expect_reg(A_VERSION, 2 * (G_ENGINE - 1), "VERSION is read only");
 
+        if C_BAD then
+            v_exp_valid := (others => false); -- nothing may be written
+        end if;
+
         for run in 1 to G_RUNS loop
             v_run := run;
             fill_results;
@@ -671,7 +697,7 @@ begin
             v_aw0 := axi_stats.get(ST_AW);
             v_b0 := axi_stats.get(ST_B);
             s_err_en <= run = 1 and G_ERR > 0;
-            v_exp_err := (run = 1 and G_ERR > 0) or G_ROM_ERR > 0;
+            v_exp_err := (run = 1 and G_ERR > 0) or G_ROM_ERR > 0 or C_BAD;
 
             if run > 1 and (G_ERR > 0 or G_ROM_ERR > 0) then
                 -- the error of the previous run is still sticky before the new start
@@ -693,13 +719,16 @@ begin
 
             lite_write(A_CTRL, x"00000001");
             lite_read(A_STATUS, v_val);
-            check(v_val(0) = '1', "busy is not set after start");
-            check(v_val(1) = '0' and v_val(2) = '0', "start did not clear done and error");
+            -- a layer that v3 refuses is done before the first status read
+            check(v_val(0) = '1' or C_BAD, "busy is not set after start");
+            check((v_val(1) = '0' and v_val(2) = '0') or C_BAD, "start did not clear done and error");
             lite_read(A_CTRL, v_val);
             check(v_val = x"00000000", "CTRL does not read 0");
 
             -- a layer register write while busy is answered with OKAY and ignored
-            lite_write(A_C, x"00000063");
+            if not C_BAD then
+                lite_write(A_C, x"00000063");
+            end if;
 
             v_t0 := s_clk_cnt;
             loop
@@ -714,7 +743,7 @@ begin
             check(axi_stats.get(ST_B) - v_b0 = axi_stats.get(ST_AW) - v_aw0, "done before every write response was taken");
 
             lite_read(A_CYCLES, v_val);
-            check(unsigned(v_val) >= C_TERMS, "CYCLES " & integer'image(to_integer(unsigned(v_val))) & " is below the MAC count");
+            check(unsigned(v_val) >= C_TERMS or C_BAD or (G_WIN and unsigned(v_val) >= C_TERMS / TAPS), "CYCLES " & integer'image(to_integer(unsigned(v_val))) & " is below the MAC count");
             expect_reg(A_C, C_SHAPE.c, "C after the ignored write");
             lite_read(A_STATUS, v_val);
             check(v_val(1) = '1' and v_val(0) = '0', "done is not sticky");
@@ -727,7 +756,7 @@ begin
                 check(axi_stats.get(ST_AR) - v_ar0 = C_X_READS + C_TERMS + C_OUTS,
                       "AR count " & integer'image(axi_stats.get(ST_AR) - v_ar0) & ", expected " & integer'image(C_X_READS + C_TERMS + C_OUTS));
             end if;
-            check(axi_stats.get(ST_AW) - v_aw0 = C_OUTS,
+            check(axi_stats.get(ST_AW) - v_aw0 = C_OUTS or (C_BAD and axi_stats.get(ST_AW) = v_aw0),
                   "AW count " & integer'image(axi_stats.get(ST_AW) - v_aw0) & ", expected " & integer'image(C_OUTS));
             report G_LAYER & " run " & integer'image(run) & " (" & integer'image(AXI_DATA_W) & " bit): "
                    & integer'image(C_OUTS) & " results, " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(v_val(2));

@@ -30,8 +30,8 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 - The v2 testbenches have since run with ROM images rebuilt from the per-layer `.mem` files, because `build/export` on this machine has none ([section 12](#12-result-of-tasks-1-to-3-simulation)).
 
 **The x side of v2, which is Olim's part:**
-- **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:216](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L216)). The core waits in `R_X_CMD` and `R_X_RSP` ([L254-279](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L254-L279)) and gets `i_ce` only in `R_GO` ([L209-210](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L209-L210)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
-- **Writes** (until 2026-12-15, changed by [task 6 of 4.2](window-unroll.md#L181)): also 1 beat with one in flight (`len = 0`, [L222](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L222)); the state `W_RSP` waited for B.
+- **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:325](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L325)). The core waits in `R_X_CMD` and `R_X_RSP` ([L364-388](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L364-L388)) and gets `i_ce` only in `R_GO` ([L315-317](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L315-L317)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
+- **Writes** (until 2026-12-15, changed by [task 6 of 4.2](window-unroll.md#L181)): also 1 beat with one in flight (`len = 0`, [L332](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L332)); the state `W_RSP` waited for B.
 - **Loop order:** k → oy → ox → c → fy → fx ([addr_gen.vhd:85](../../vhdl/src/compute-engine/addr_gen.vhd#L85), [loop_nest.vhd:18](../../vhdl/src/compute-engine/loop_nest.vhd#L18)). k is the outermost loop, so the whole input map is read once for every output channel.
 - **Expected v2 on the Ultra96:** 35.8 M x terms × 65 clocks + 1.6 M padding terms ≈ 2.33 G clocks, about 23 s per frame.
 - **Lower limit once every x is on chip:** 37.4 M terms at one per clock ≈ 0.37 s per frame. That is still 11× over the 33 ms deadline. 4.1 removes the wait for DDR; meeting the deadline needs 4.2 and 4.3.
@@ -41,10 +41,10 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 | Source | Assumption |
 |---|---|
 | [vhdl-accelerator-tasks.md:93](vhdl-accelerator-tasks.md#L93) | "input line buffers (Olim), so fewer DDR accesses" |
-| [vhdl-modules.md:449](vhdl-modules.md#L449) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L466](vhdl-modules.md#L466)) |
+| [vhdl-modules.md:450](vhdl-modules.md#L450) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L467](vhdl-modules.md#L467)) |
 | [architecture-spec.md](architecture-spec.md), L77 up to commit `f2a2add` | The line buffers feed a 3×3 window register. Since 2026-12-14 the spec says instead that they are not built ([L78](architecture-spec.md#L78)) |
-| [vhdl-modules.md:554](vhdl-modules.md#L554), [L572](vhdl-modules.md#L572) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
-| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:218](vhdl-modules.md#L218) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
+| [vhdl-modules.md:555](vhdl-modules.md#L555), [L573](vhdl-modules.md#L573) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
+| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:219](vhdl-modules.md#L219) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
 | [weights-in-bram.md:304](weights-in-bram.md#L304), [L309](weights-in-bram.md#L309) | The line buffers remove the remaining x reads and replace the `R_X_*` path of `conv_engine_v2`. The weight side touches only the w and b ports and the error flag |
 | [perf_model.py:39](../../tools/perf_model.py#L39) | v2 = weights + line buffers: 37.4 M cycles, 20 BRAM36 |
 
@@ -134,7 +134,7 @@ The master offers:
 - Uses 1–2 BRAM36.
 - Matches the plan and spec wording.
 - Map height is unlimited (the limit is 4·C·W bytes).
-- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:572](vhdl-modules.md#L572) want.
+- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:573](vhdl-modules.md#L573) want.
 
 **Cons:**
 - Rewrites three tested modules and their testbenches for no speed gain over A.
@@ -186,7 +186,7 @@ The master offers:
 | Size | 77,776 B, set by the model | `G_XBUF_BYTES` = 256 KB ([I5](#9-decisions)) |
 | Control | none, always valid | fill FSM; the core is held until the fill ends |
 | Read timing | enable samples the address, data comes the next clock, held while enable is 0 | same |
-| Out of range | reads 0; `conv_engine_v2` sets the error flag ([L401-403](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L401-L403)) | reads 0 (top and left padding addresses wrap there); a layer that is too big runs with the DDR fallback ([I6](#9-decisions)) |
+| Out of range | reads 0; `conv_engine_v2` sets the error flag ([L519-521](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L519-L521)) | reads 0 (top and left padding addresses wrap there); a layer that is too big runs with the DDR fallback ([I6](#9-decisions)) |
 
 **What is new in A.** As an idea, nothing: A is `weight_rom`'s approach applied to x. The whole tensor sits on chip and `addr_gen` addresses it as an offset from a base. Only these parts are new:
 - a write port;
@@ -201,7 +201,7 @@ The master offers:
 
 **A builds on Roman's v2; it is an addition, not a fork.**
 - **Same engine:** A is the `G_XBUF = true` branch of `conv_engine_v2` ([I1](#9-decisions)). With `G_XBUF = false` the engine is Roman's v2, unchanged.
-- **`weight_rom` is untouched:** the same instance keeps serving w and b ([conv_engine_v2.vhd:165-170](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L165-L170)).
+- **`weight_rom` is untouched:** the same instance keeps serving w and b ([conv_engine_v2.vhd:243-248](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L243-L248)).
 - **`input_buf` is a new entity next to it, not a copy of its code:** it is a RAM with a write port and no loading from files.
 - **Same enable:** both memories take the core's addresses with the same `s_ce`, so x, w and b of a term arrive in the same clock.
 - **What A takes from `weight_rom`:** the idea (the whole tensor on chip, addressed by `addr_gen` as an offset) and the read contract.
@@ -335,7 +335,7 @@ The cache size has to be shown across layer sizes, not only on this network.
 - CYCLES on the board, giving clocks per MAC;
 - bit-exact or not against the C reference;
 - computed from the shape: DDR bytes read and written;
-- each point runs on two bitstreams: v2 (`G_XBUF = false`) and 4.1. Both read VERSION 2, because VERSION says where the weights are, not which engine runs ([U8](window-unroll.md#L150), [conv_accel_top.vhd:124](../../vhdl/src/conv_accel_top.vhd#L124)). So the CSV gets the bitstream name from the command line, not from the hardware;
+- each point runs on two bitstreams: v2 (`G_XBUF = false`) and 4.1. Both read VERSION 2, because VERSION says where the weights are, not which engine runs ([U8](window-unroll.md#L150), [conv_accel_top.vhd:127](../../vhdl/src/conv_accel_top.vhd#L127)). So the CSV gets the bitstream name from the command line, not from the hardware;
 - the model curve from `tools/perf_model.py` is plotted next to the measured points, once the model is extended (task 6).
 
 **Limits:**
@@ -392,12 +392,12 @@ Status 2026-12-14: built and passing in GHDL; not synthesized, not run on a boar
   - [conv_engine_v2.vhd](../../vhdl/src/compute-engine/conv_engine_v2.vhd): `G_XBUF`, `G_XBUF_BYTES`, sizing, fill, DDR fallback;
   - [conv_accel_top.vhd](../../vhdl/src/conv_accel_top.vhd): the two generics passed through, `G_RD_FIFO_BEATS = 128`;
   - the testbenches `tb_conv_engine_v1`, `tb_conv_engine_axi` and `tb_conv_accel_top`, and [run_axi_regression.sh](../../vhdl/tests/run_axi_regression.sh).
-- The block design wrappers are unchanged, so a bitstream built today runs Roman's v2 (`G_XBUF = false`). One thing differs from his commit:
+- The block design wrappers were not changed by this task and built Roman's v2 (`G_XBUF = false`) until 2026-12-15; since then they build v3. One thing differed from his commit:
   - `G_RD_FIFO_BEATS` now defaults to 128 for every build, v1 included; it was 64.
   - Single-beat reads run the same, but synthesis results of task 5 are not directly comparable with a build from before `5042fb4`.
 
 **Differences from the plan above:**
-- **Read stream:** the fill uses the engine's only read stream ([conv_accel_top.vhd:181](../../vhdl/src/conv_accel_top.vhd#L181), `G_N_RD => 1`), not a second stream as the plans assumed ([section 2](#2-what-the-plans-assumed-for-olims-part)). One layer runs either the fill or the fallback's x reads, never both, so one stream is enough.
+- **Read stream:** the fill uses the engine's only read stream ([conv_accel_top.vhd:184](../../vhdl/src/conv_accel_top.vhd#L184), `G_N_RD => 1`), not a second stream as the plans assumed ([section 2](#2-what-the-plans-assumed-for-olims-part)). One layer runs either the fill or the fallback's x reads, never both, so one stream is enough.
 - **Fill length:** the core start waits about 5 + ceil(C / in_lanes) clocks while the engine sizes the input. The fill length comes from that sizing, not from a register.
 
 **Regression** (`tests/run_axi_regression.sh --quick --golden --golden-xbuf`):

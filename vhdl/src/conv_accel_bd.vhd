@@ -87,7 +87,10 @@ begin
             G_W_INIT => "w_rom.mem",
             G_B_INIT => "b_rom.mem",
             G_W_BYTES => W_ROM_BYTES,
-            G_B_WORDS => B_ROM_WORDS
+            G_B_WORDS => B_ROM_WORDS,
+            -- Author: Olimjon Mirzayusupov: v3 (9 MACs per clock); v2: both false, 4.1: G_XBUF true and G_WIN false
+            G_XBUF => true,
+            G_WIN => true
         )
         port map (
             aclk => aclk, aresetn => aresetn,

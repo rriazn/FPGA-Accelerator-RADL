@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **in progress, tasks 1 to 7 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, tasks 1 to 8 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -13,7 +13,7 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | v1 | 1 MAC, everything from DDR | 47.3 s, measured | DDR reads | runs on both boards |
 | v2 | weights in ROM | about 23 s | DDR reads of x | simulation |
 | 4.1 | input map in BRAM, filled with bursts | 0.42 s, 0.37 s with the writes of task 6 | 1 MAC per clock | simulation |
-| **4.2** | **9 MACs per clock, 8 writes in flight** | **53 ms** | 9 MACs per clock | this plan |
+| **4.2** | **9 MACs per clock, 8 writes in flight** | **53 ms** | 9 MACs per clock | this plan, simulation |
 | 4.3 | 16 lanes, write bursts | 3.3 ms | compute, and writes on the stem | next |
 
 - **The deadline is 33 ms.** 4.2 misses it by 1.6×, 4.3 meets it.
@@ -119,19 +119,19 @@ flowchart LR
 
 A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 
-| Layer | MACs | 4.2 compute | Writes | Clocks per MAC |
-|---|---|---|---|---|
-| `stem` | 451,584 | 451,584 | 395,136 | 1.00 |
-| `b1c1`, `b1c2` | 7,225,344 each | 802,816 each | 395,136 each | 0.111 |
-| `b2c1` | 3,612,672 | 401,408 | 197,568 | 0.111 |
-| `b2c2` | 7,225,344 | 802,816 | 197,568 | 0.111 |
-| `b2sc` | 401,408 | 401,408 | 197,568 | 1.00 |
-| `b3c1` | 3,612,672 | 401,408 | 98,784 | 0.111 |
-| `b3c2` | 7,225,344 | 802,816 | 98,784 | 0.111 |
-| `b3sc` | 401,408 | 401,408 | 98,784 | 1.00 |
-| **Frame** | **37,381,120** | **5,268,480** | 2,074,464 | **0.141** |
+| Layer | MACs | 4.2 compute | Writes | Clocks per MAC | Simulated, ZedBoard | Simulated, Ultra96 |
+|---|---|---|---|---|---|---|
+| `stem` | 451,584 | 451,584 | 395,136 | 1.00 | 453,188 | 452,407 |
+| `b1c1`, `b1c2` | 7,225,344 each | 802,816 each | 395,136 each | 0.111 | 809,132 each | 805,994 each |
+| `b2c1` | 3,612,672 | 401,408 | 197,568 | 0.111 | 407,723 | 404,588 |
+| `b2c2` | 7,225,344 | 802,816 | 197,568 | 0.111 | 805,993 | 804,431 |
+| `b2sc` | 401,408 | 401,408 | 197,568 | 1.00 | 407,716 | 404,579 |
+| `b3c1` | 3,612,672 | 401,408 | 98,784 | 0.111 | 404,587 | 403,019 |
+| `b3c2` | 7,225,344 | 802,816 | 98,784 | 0.111 | 804,427 | 803,644 |
+| `b3sc` | 401,408 | 401,408 | 98,784 | 1.00 | 404,579 | 403,010 |
+| **Frame** | **37,381,120** | **5,268,480** | 2,074,464 | **0.141** | **5,306,477** | **5,287,666** |
 
-- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. Simulated with the core alone (2026-12-15, no fill, no writes): 5,268,930 clocks, all nine golden layers bit-exact.
+- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. **Simulated** (2026-12-15, whole engine with fill and writes, `--golden-win`): all nine golden layers bit-exact on both boards. The ZedBoard takes 0.02 M more, because its fill has twice as many beats. With DDR as slow as on the Ultra96 (fixed 60 clocks per answer) the stem is still compute-bound: 452,723 clocks, 8 writes in flight.
 - **No gain on the stem and the 1×1 layers.** A 1×1 kernel has one tap. The stem (L = 1) needs 9 reads for every output element (U7).
 - **The perf model says 4.87 M** ([performance-model.md:39](performance-model.md#L39)), because it runs the stem at one clock per output element.
 - **A layer over 256 KB** (L = 16) takes 71 clocks per 3×3 window (0.5 per MAC) and 40 per 1×1 window (2.5 per MAC). 4.1 needs about 65 per MAC. No layer of this network is that big.
@@ -180,7 +180,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | 5 | Core. **Done 2026-12-15.** | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny and the golden layers with random stalls and late memory, no lockstep assert, no hang on the last result |
 | 6 | Write FSM. **Done 2026-12-15.** | `conv_engine_v2`, `tb_conv_engine_axi` | all existing runs bit-exact; the 4.1 stem drops from 651,225 to 453,181 cycles (ZedBoard). Also fixed: a read error in the same clock as a clean write response was lost |
 | 7 | Engine. **Done 2026-12-15.** | `conv_engine_v2`, `conv_accel_top`, both wrappers, the three engine testbenches | the runs below pass on both boards |
-| 8 | Golden layers | `run_axi_regression.sh` (`--golden-win`) | nine golden layers bit-exact on both boards, about 5.3 M cycles per frame |
+| 8 | Golden layers. **Done 2026-12-15.** | `run_axi_regression.sh` (`--golden-win`) | nine golden layers bit-exact on both boards, 5,306,477 cycles per frame (ZedBoard) and 5,287,666 (Ultra96) |
 | 9 | Vivado and board | all three rows from one commit | DSP, BRAM and WNS at 10 ns; `accel_golden` and `camus_accel` bit-exact; CYCLES against [section 5](#5-expected-result) |
 | 10 | Docs | [vhdl-modules.md](vhdl-modules.md), the [4.2 row](vhdl-accelerator-tasks.md#L94), the [glossary](../glossary.md), results table | "planned" is gone from all of them |
 

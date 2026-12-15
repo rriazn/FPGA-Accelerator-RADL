@@ -97,6 +97,8 @@ run() {
 # existing testbenches that use camus_pkg
 for t in tb_camus_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_axi_lite_regs tb_conv_core_v1; do run $t; done
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_LAYER=$l; done
+# a read error in the same clock as a clean write response must not be lost (these reads did meet one)
+for e in 55 58 62 70; do run tb_conv_engine_v1 -gG_LAYER=tiny_e -gG_ERR_RD=$e; done
 
 # v2 (weights and bias in ROM, docs/plans/weights-in-bram.md): the ROM, the VERSION register, the engine
 run tb_weight_rom

@@ -117,6 +117,8 @@ architecture rtl of conv_engine_v1 is
     -- control
     signal s_busy : std_logic := '0';
     signal s_core_done_seen : std_logic := '0';
+    -- Author: Olimjon Mirzayusupov: errors only ever set s_err; with "s_err <= s_err or ..." a read error that came in the same
+    -- clock as a clean write response was lost, because the last assignment in the process wins
     signal s_err : std_logic := '0';
     signal s_cycles : unsigned(31 downto 0) := (others => '0');
 begin
@@ -203,7 +205,9 @@ begin
                 when R_X_RSP =>
                     if i_rd_rsp_valid = '1' then
                         s_x_f <= pick_i8(i_rd_rsp_data, s_x_addr_q);
-                        s_err <= s_err or i_rd_rsp_error;
+                        if i_rd_rsp_error = '1' then
+                            s_err <= '1';
+                        end if;
                         s_rstate <= R_W_CMD;
                     end if;
                 when R_W_CMD =>
@@ -213,7 +217,9 @@ begin
                 when R_W_RSP =>
                     if i_rd_rsp_valid = '1' then
                         s_w_f <= pick_i8(i_rd_rsp_data, s_w_addr_q);
-                        s_err <= s_err or i_rd_rsp_error;
+                        if i_rd_rsp_error = '1' then
+                            s_err <= '1';
+                        end if;
                         if s_b_rd_q = '1' then
                             s_rstate <= R_B_CMD;
                         else
@@ -227,7 +233,9 @@ begin
                 when R_B_RSP =>
                     if i_rd_rsp_valid = '1' then
                         s_b_f <= pick_i32(i_rd_rsp_data, s_b_addr_q);
-                        s_err <= s_err or i_rd_rsp_error;
+                        if i_rd_rsp_error = '1' then
+                            s_err <= '1';
+                        end if;
                         s_rstate <= R_GO;
                     end if;
                 when R_GO =>
@@ -267,7 +275,9 @@ begin
                     end if;
                 when W_RSP =>
                     if i_wr_done = '1' then
-                        s_err <= s_err or i_wr_error;
+                        if i_wr_error = '1' then
+                            s_err <= '1';
+                        end if;
                         s_wstate <= W_IDLE;
                     end if;
             end case;

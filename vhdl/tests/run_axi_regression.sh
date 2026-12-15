@@ -116,6 +116,10 @@ for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_ENGINE
 run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ROM_ERR=1
 run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_b -gG_ERR_RD=1
 run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_e -gG_MAX_WLAT=40 -gG_FIFO=4
+# a read error in the same clock as a clean write response must not be lost (these reads did meet one)
+for e in 20 29 30 42; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_e -gG_ERR_RD=$e; done
+# an error on the first and on the very last write response must reach o_error (the layer has 100 results)
+for e in 1 100; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_LAYER=tiny_e -gG_ERR_WR=$e; done
 # DDR fallback: input larger than the buffer, input base not beat aligned
 run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b
 run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_IN_OFF=3 -gG_LAYER=tiny_a

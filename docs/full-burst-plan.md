@@ -216,7 +216,7 @@ ghdl -a --std=08 --workdir=$W src/camus_pkg.vhd src/axi_pkg.vhd \
 
 ## End result
 
-Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
+Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** The writes overlap since 2026-12-15 ([task 6 of 4.2](plans/window-unroll.md#L181)): the stem takes 453,181 cycles instead of 651,225 (ZedBoard). The numbers below are from before that. Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
 
 ### 1. What was built
 

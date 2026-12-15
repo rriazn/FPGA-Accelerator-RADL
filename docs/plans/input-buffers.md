@@ -30,8 +30,8 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 - The v2 testbenches have since run with ROM images rebuilt from the per-layer `.mem` files, because `build/export` on this machine has none ([section 12](#12-result-of-tasks-1-to-3-simulation)).
 
 **The x side of v2, which is Olim's part:**
-- **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:209](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L209)). The core waits in `R_X_CMD` and `R_X_RSP` ([L247-270](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L247-L270)) and gets `i_ce` only in `R_GO` ([L202-203](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L202-L203)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
-- **Writes:** also 1 beat with one in flight (`len = 0`, [L215](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L215)); `W_RSP` waits for B ([L360](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L360)).
+- **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:216](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L216)). The core waits in `R_X_CMD` and `R_X_RSP` ([L254-279](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L254-L279)) and gets `i_ce` only in `R_GO` ([L209-210](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L209-L210)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
+- **Writes** (until 2026-12-15, changed by [task 6 of 4.2](window-unroll.md#L181)): also 1 beat with one in flight (`len = 0`, [L222](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L222)); the state `W_RSP` waited for B.
 - **Loop order:** k → oy → ox → c → fy → fx ([addr_gen.vhd:85](../../vhdl/src/compute-engine/addr_gen.vhd#L85), [loop_nest.vhd:18](../../vhdl/src/compute-engine/loop_nest.vhd#L18)). k is the outermost loop, so the whole input map is read once for every output channel.
 - **Expected v2 on the Ultra96:** 35.8 M x terms × 65 clocks + 1.6 M padding terms ≈ 2.33 G clocks, about 23 s per frame.
 - **Lower limit once every x is on chip:** 37.4 M terms at one per clock ≈ 0.37 s per frame. That is still 11× over the 33 ms deadline. 4.1 removes the wait for DDR; meeting the deadline needs 4.2 and 4.3.
@@ -186,7 +186,7 @@ The master offers:
 | Size | 77,776 B, set by the model | `G_XBUF_BYTES` = 256 KB ([I5](#9-decisions)) |
 | Control | none, always valid | fill FSM; the core is held until the fill ends |
 | Read timing | enable samples the address, data comes the next clock, held while enable is 0 | same |
-| Out of range | reads 0; `conv_engine_v2` sets the error flag ([L384-386](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L384-L386)) | reads 0 (top and left padding addresses wrap there); a layer that is too big runs with the DDR fallback ([I6](#9-decisions)) |
+| Out of range | reads 0; `conv_engine_v2` sets the error flag ([L401-403](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L401-L403)) | reads 0 (top and left padding addresses wrap there); a layer that is too big runs with the DDR fallback ([I6](#9-decisions)) |
 
 **What is new in A.** As an idea, nothing: A is `weight_rom`'s approach applied to x. The whole tensor sits on chip and `addr_gen` addresses it as an offset from a base. Only these parts are new:
 - a write port;
@@ -201,7 +201,7 @@ The master offers:
 
 **A builds on Roman's v2; it is an addition, not a fork.**
 - **Same engine:** A is the `G_XBUF = true` branch of `conv_engine_v2` ([I1](#9-decisions)). With `G_XBUF = false` the engine is Roman's v2, unchanged.
-- **`weight_rom` is untouched:** the same instance keeps serving w and b ([conv_engine_v2.vhd:158-163](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L158-L163)).
+- **`weight_rom` is untouched:** the same instance keeps serving w and b ([conv_engine_v2.vhd:165-170](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L165-L170)).
 - **`input_buf` is a new entity next to it, not a copy of its code:** it is a RAM with a write port and no loading from files.
 - **Same enable:** both memories take the core's addresses with the same `s_ce`, so x, w and b of a term arrive in the same clock.
 - **What A takes from `weight_rom`:** the idea (the whole tensor on chip, addressed by `addr_gen` as an offset) and the read contract.
@@ -252,8 +252,8 @@ The cache holds one layer's whole input map: ceil(C/L)·L·H·W bytes. Largest l
 ## 7. Output side
 
 **Write bursts are built together with 4.3** ([I7](#9-decisions)). Until then the writes stay single beats:
-- one in flight in the code today;
-- 8 in flight with the 4.2 engine change ([U9](window-unroll.md#L151)). It applies to every build of `conv_engine_v2`, so 4.1 gains from it too.
+- one in flight up to 2026-12-15;
+- 8 in flight since then, with the 4.2 engine change ([U9](window-unroll.md#L151)). It applies to every build of `conv_engine_v2`, so 4.1 gains from it too.
 
 **Which step brings write bursts.** A burst needs consecutive results at consecutive addresses. In the output layout `[K/16][OH][OW][16]` int32, result (k, oy, ox) is at byte ((k/16 · OH + oy) · OW + ox) · 64 + (k mod 16) · 4.
 - **4.1 and 4.2:** one output channel at a time (k outermost). Consecutive results are 64 B apart: k = 0 writes bytes 0, 64, 128, ..., and bytes 4 to 63 of each pixel come in the 15 later passes.

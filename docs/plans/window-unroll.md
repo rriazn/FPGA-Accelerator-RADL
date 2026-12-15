@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **in progress, tasks 1 to 5 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, tasks 1 to 6 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -12,7 +12,7 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 |---|---|---|---|---|
 | v1 | 1 MAC, everything from DDR | 47.3 s, measured | DDR reads | runs on both boards |
 | v2 | weights in ROM | about 23 s | DDR reads of x | simulation |
-| 4.1 | input map in BRAM, filled with bursts | 0.42 s | 1 MAC per clock | simulation |
+| 4.1 | input map in BRAM, filled with bursts | 0.42 s, 0.37 s with the writes of task 6 | 1 MAC per clock | simulation |
 | **4.2** | **9 MACs per clock, 8 writes in flight** | **53 ms** | 9 MACs per clock | this plan |
 | 4.3 | 16 lanes, write bursts | 3.3 ms | compute, and writes on the stem | next |
 
@@ -30,8 +30,8 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | Window | none, the core asks for one x per term | new [window_gen.vhd](../../vhdl/src/compute-engine/window_gen.vhd): 9 taps per clock | 4 |
 | `addr_gen` | weight pointer + 1 per term | generic `G_WIN`: + FY·FX per input channel ([addr_gen.vhd:107](../../vhdl/src/compute-engine/addr_gen.vhd#L107)) | 5 |
 | Core | `conv_core_v1`, six loops, a term is 1 MAC | new [conv_core_v3.vhd](../../vhdl/src/compute-engine/conv_core_v3.vhd), four loops, a term is FY·FX MACs | 5 |
-| Writes | 1 in flight, the FSM waits for B ([conv_engine_v2.vhd:360](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L360)) | 8 in flight, no wait | 6 |
-| Layer over 256 KB | one DDR read per term ([conv_engine_v2.vhd:246](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L246)) | `window_gen` reads tap words from DDR | 7 |
+| Writes | 1 in flight, the FSM waits for B | 8 in flight, no wait ([conv_engine_v2.vhd:353](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L353)) | 6 |
+| Layer over 256 KB | one DDR read per term ([conv_engine_v2.vhd:253](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L253)) | `window_gen` reads tap words from DDR | 7 |
 | Layer checks | none: kernels up to 7×7 and 1 to 16 lanes get through ([axi_lite_regs.vhd:129-133](../../vhdl/src/interface/axi_lite_regs.vhd#L129-L133)) | three checks, STATUS.error at once | 7 |
 | Wrappers | build v2, `G_XBUF` is not set ([conv_accel_bd.vhd:86](../../vhdl/src/conv_accel_bd.vhd#L86)) | `G_XBUF` and `G_WIN` set to true | 7 |
 | Testbenches | expect at least 1 clock per MAC ([tb_conv_accel_top.vhd:717](../../vhdl/tests/integration/tb_conv_accel_top.vhd#L717), [tb_conv_engine_v1.vhd:701](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L701)) | at least 1 clock per 9 MACs | 7 |
@@ -99,7 +99,7 @@ flowchart LR
 **Write FSM** (U9), in every build
 - After the AW and W handshakes it takes the next result. A counter holds the writes that wait for `o_done`.
 - The layer is done when the core is done, the FIFO is empty and the counter is 0.
-- The master issues no burst while 8 wait for B ([axi_master_wr.vhd:145](../../vhdl/src/interface/axi_master_wr.vhd#L145)), and one more command can wait in its slot. So the counter runs 0 to 15, with an overflow assert.
+- The master issues no burst while 8 wait for B ([axi_master_wr.vhd:145](../../vhdl/src/interface/axi_master_wr.vhd#L145)), and one more command can wait in its slot. So the counter runs 0 to 15, and at 15 no further write starts.
 
 **Resources** (*estimate*): 9 DSP48 instead of 1, about the same BRAM as 4.1. `window_gen` takes about 1,900 LUTs and 2,900 FF in Yosys, 2,304 of them the window registers. Yosys counts 60 RAMB36 for `input_buf` (64 before) and 18 for `weight_rom` (17 before). The 9-byte read adds about 750 LUTs.
 
@@ -178,7 +178,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | 3 | 9-tap lane. **Done 2026-12-15.** | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls, bubbles and the int8 extremes |
 | 4 | Window loader. **Done 2026-12-15.** | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below; 16 clocks per window like `b1c1`, 9 like the stem |
 | 5 | Core. **Done 2026-12-15.** | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny and the golden layers with random stalls and late memory, no lockstep assert, no hang on the last result |
-| 6 | Write FSM | `conv_engine_v2` | all existing runs bit-exact; the 4.1 stem drops from 651 k to about 453 k cycles (ZedBoard) |
+| 6 | Write FSM. **Done 2026-12-15.** | `conv_engine_v2`, `tb_conv_engine_axi` | all existing runs bit-exact; the 4.1 stem drops from 651,225 to 453,181 cycles (ZedBoard). Also fixed: a read error in the same clock as a clean write response was lost |
 | 7 | Engine | `conv_engine_v2`, `conv_accel_top`, both wrappers, the three engine testbenches | the runs below pass |
 | 8 | Golden layers | `run_axi_regression.sh` (`--golden-win`) | nine golden layers bit-exact on both boards, about 5.3 M cycles per frame |
 | 9 | Vivado and board | all three rows from one commit | DSP, BRAM and WNS at 10 ns; `accel_golden` and `camus_accel` bit-exact; CYCLES against [section 5](#5-expected-result) |
@@ -193,8 +193,8 @@ Checked on 2026-12-15, code at `2f8d083`:
 
 **Task 7, what the testbenches must learn:**
 - **Cycle checks:** at least MACs / 9, not MACs.
-- **x reads on the DDR path:** K · ceil(C/L) · (taps inside the input) words. On the ZedBoard each is a 2-beat read, which two checks reject today ([tb_conv_engine_v1.vhd:353](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L353), [tb_conv_engine_axi.vhd:401](../../vhdl/tests/integration/tb_conv_engine_axi.vhd#L401)).
-- **Write overlap (task 6):** `tb_conv_engine_v1` answers one write at a time, so it cannot show it. `tb_conv_engine_axi` uses the real master; it gets a check that more than one write was in flight.
+- **x reads on the DDR path:** K · ceil(C/L) · (taps inside the input) words. On the ZedBoard each is a 2-beat read, which two checks reject today ([tb_conv_engine_v1.vhd:353](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L353), [tb_conv_engine_axi.vhd:405](../../vhdl/tests/integration/tb_conv_engine_axi.vhd#L405)).
+- **Write overlap (task 6):** `tb_conv_engine_v1` answers one write at a time, so it cannot show it. `tb_conv_engine_axi` uses the real master; it checks that more than one write was in flight (done).
 
 **Rows in the results table:** v2, 4.1 (`G_XBUF`) and v3 (`G_XBUF` + `G_WIN`), all from one commit. The new write FSM is in each of them, so each row adds one thing.
 

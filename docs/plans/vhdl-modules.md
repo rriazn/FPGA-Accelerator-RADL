@@ -326,8 +326,8 @@ end entity;
 - **Read side:** states `R_IDLE`, `R_X_CMD`, `R_X_RSP`, `R_GO`, one DDR read per term and none at padding positions. `weight_rom` gets the core's `o_w_addr`, `o_b_addr` and `i_en => s_ce`, its outputs go straight to the core's `i_w_data` and `i_b_data`: the core's port contract is the BRAM contract, so nothing is latched.
 - **Padding fast path:** in `R_IDLE` a term with `o_term_valid = 1` and `o_x_rd = 0` gets `i_ce` at once (if the result fifo allows). That term can be the bias term of an output element, the ROM is enabled by the same `i_ce`, so the bias is still read.
 - **Range error (proposal):** at a clock with `i_ce = 1` and `o_term_valid = 1`, `s_err` is set if `o_w_addr >= G_W_BYTES`, or if `o_b_rd = 1` and the bias address is not word aligned or `>= 4 * G_B_WORDS`. The ROM reads 0 there, the layer runs to the end and `o_error` comes with `o_done`, as for a bus error in v1.
-- **Write side, result fifo, done, cycle count:** unchanged.
-- **Input buffer, `G_XBUF = true`** (option A of 4.1, plan: [input-buffers.md](input-buffers.md)). Generics `G_XBUF : boolean := false` and `G_XBUF_BYTES : positive := 262144`; with `G_XBUF = false` the engine is the one above, cycle for cycle.
+- **Result fifo, done, cycle count:** unchanged. The write side overlaps since 2026-12-15, see *Writes in flight* below.
+- **Input buffer, `G_XBUF = true`** (option A of 4.1, plan: [input-buffers.md](input-buffers.md)). Generics `G_XBUF : boolean := false` and `G_XBUF_BYTES : positive := 262144`; with `G_XBUF = false` the engine is the one above.
   - At start the engine latches `i_cfg` and sizes the input in states `X_HW`, `X_HWL`, `X_SUM`: ceil(c / in_lanes) · in_lanes · h · w bytes, one channel block per clock, no division.
   - If the input fits `G_XBUF_BYTES` and `in_base` is beat aligned, the layer runs from `input_buf`:
     - in `X_GO` the core starts with the latched config and `in_base = 0`, so its x addresses are buffer offsets;
@@ -341,7 +341,7 @@ end entity;
   - A layer over `G_XBUF_BYTES` runs on the same core: `window_gen` reads its tap words from DDR (U2).
   - FY·FX > 9 (U1), a misaligned `in_base` (U2) or `in_lanes` other than 1 and 16 (U11) ends at once with STATUS.error, no reads and no writes.
   - On the ZedBoard a beat packer joins two read beats into one 128-bit word, for the fill and for the DDR path (U6).
-- **Writes in flight** (4.2, planned, U9), in every build: the write FSM no longer waits for each B. The master issues at most 8 bursts that wait for B.
+- **Writes in flight** (4.2, U9, built), in every build: the write FSM (`W_IDLE`, `W_SEND`) sends the next result without waiting for B, and `s_open` counts the writes without a response. The master issues at most 8 bursts that wait for B.
 
 ---
 

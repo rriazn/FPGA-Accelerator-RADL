@@ -17,6 +17,9 @@
 -- G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects o_error with o_done and compares no values
 -- G_XBUF = true (with G_ENGINE = 2) adds input_buf of G_XBUF_BYTES: when the input fits, the bus carries the fill of
 -- ceil(bytes / beat) input beats in bursts and no other x read, otherwise the per-term x reads (DDR fallback)
+-- Author: Olimjon Mirzayusupov (writes in flight, task 4.2, docs/plans/window-unroll.md U9): AW minus B on the bus gives the
+-- open writes: one at most for conv_engine_v1, at most 8 (the master's limit) for conv_engine_v2, and more than one when
+-- the core gives a result per clock (tiny_e with the input buffer)
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/axi_pkg.vhd \
 -- src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,conv_core_v1,weight_rom,conv_engine_v1,conv_engine_v2}.vhd \
@@ -333,6 +336,7 @@ begin
         variable v_cyc, v_clocks : natural;
         variable v_rd_x, v_rd_w, v_rd_b, v_wr_count : natural := 0;
         variable v_aw0, v_b0 : natural;
+        variable v_open, v_max_open : integer := 0; -- writes waiting for B, now and at most in this run
         variable v_run : natural := 0;
         variable v_exp_err : boolean;
         -- v2: ROM offsets of the layer, and the W_BASE and B_BASE written to the engine (differ with G_ROM_ERR)
@@ -416,7 +420,12 @@ begin
                 check(unsigned(m_awlen) = 0, "an engine write was split or merged");
                 check(to_integer(unsigned(m_awaddr)) >= C_OUT_BASE, "write below the result region");
                 v_wr_count := v_wr_count + 1;
+                v_open := v_open + 1;
             end if;
+            if m_bvalid = '1' and m_bready = '1' then
+                v_open := v_open - 1;
+            end if;
+            v_max_open := maximum(v_max_open, v_open);
         end procedure tick;
 
         procedure load_i8(path : string; mem : inout t_i8_mem; n : out natural) is
@@ -631,6 +640,7 @@ begin
             v_rd_w := 0;
             v_rd_b := 0;
             v_wr_count := 0;
+            v_max_open := 0;
             fill_results;
             v_aw0 := axi_stats.get(ST_AW);
             v_b0 := axi_stats.get(ST_B);
@@ -678,11 +688,19 @@ begin
             end if;
             check(v_rd_x = C_X_EXP, "input beats " & integer'image(v_rd_x) & ", expected " & integer'image(C_X_EXP));
             check(v_wr_count = C_OUTS, "write bursts " & integer'image(v_wr_count) & ", expected " & integer'image(C_OUTS));
+            if G_ENGINE = 1 then
+                check(v_max_open = 1, "v1 had " & integer'image(v_max_open) & " writes in flight");
+            else
+                check(v_max_open <= 8, integer'image(v_max_open) & " writes in flight, the master allows 8");
+                if C_USE_BUF and C_SHAPE.c * C_SHAPE.fy * C_SHAPE.fx = 1 then
+                    check(v_max_open > 1, "the writes do not overlap");
+                end if;
+            end if;
             report G_LAYER & " run " & integer'image(run) & " (" & integer'image(AXI_DATA_W) & " bit): "
                    & integer'image(v_wr_count) & " results, " & integer'image(v_rd_x) & " x, " & integer'image(v_rd_w)
                    & " w and " & integer'image(v_rd_b) & " bias reads, " & integer'image(to_integer(s_cycles))
                    & " cycles for " & integer'image(C_TERMS) & " MACs, error flag " & std_logic'image(s_error)
-                   & ", input buffer " & boolean'image(C_USE_BUF);
+                   & ", input buffer " & boolean'image(C_USE_BUF) & ", writes in flight at most " & integer'image(v_max_open);
             s_err_en <= false;
             tick;
             check(s_done = '0' and s_error = '0', "o_done or o_error is longer than one clock");

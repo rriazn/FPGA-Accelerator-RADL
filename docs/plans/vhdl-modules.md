@@ -479,13 +479,13 @@ Plan: [window-unroll.md](window-unroll.md). It is `conv_core_v1` with 9 taps per
 - **Pipeline:** five stages after the term: ROM and window output, operands, products, tree sum, accumulator (U12). All move only with `i_ce`.
 - **Engine:** used by `conv_engine_v2` with `G_WIN = true`.
 
-### `window_gen` (4.2, planned)
+### `window_gen` (4.2, built)
 
 Feeds the 9 taps of **one input channel** per clock (plan: [window-unroll.md](window-unroll.md)). The tap words come from `input_buf`, or from DDR for a layer that does not fit.
 - **Registers:** two window registers of 9 × 128 bit, used in turn. One is filled with the tap words of the next (pixel, channel block) while the MACs use the other.
-- **Zeros:** a register is cleared before it is loaded. Padding taps are not read and stay 0, and so do taps at FY·FX and above.
+- **Zeros:** one bit per tap says whether it was loaded. Padding taps and taps at FY·FX and above are not, and read 0.
 - **Iterator:** its own counters walk k → oy → ox → channel block → fy → fx, one tap per clock, with the steps from `layer_setup` (U10). A simulation assert in `conv_core_v3` compares the window's indices with the core's at every term.
-- **Output:** a window serves min(L, C − cblk · L) clocks, byte (c mod L) of each tap word.
+- **Output:** a window serves min(L, C − cblk · L) clocks, byte (c mod L) of each tap word. Limits: FY·FX ≤ 9, L = 1 or 16. Testbench `tb_window_gen.vhd`.
 
 ```vhdl
 entity window_gen is
@@ -493,7 +493,7 @@ entity window_gen is
     i_clk, i_rst : in std_logic;
     i_cfg : in layer_cfg_t; -- as latched by the core, in_base = 0
     i_const : in addr_const_t; -- from the core's layer_setup
-    i_start : in std_logic;
+    i_start : in std_logic; -- with o_done of layer_setup
     i_src_ok : in std_logic; -- 1 once the source holds the layer: after the fill, or at once for DDR
     o_rd_valid : out std_logic; -- read command for one 128-bit word
     i_rd_ready : in std_logic; -- always 1 from input_buf
@@ -501,8 +501,8 @@ entity window_gen is
     i_rsp_valid : in std_logic; -- words come in command order, there is no ready
     i_rsp_word : in std_logic_vector(LANES*ACT_W-1 downto 0);
     o_ready : out std_logic; -- current window loaded
-    i_step : in std_logic; -- the core's ce while it runs: next input channel
-    o_x9 : out std_logic_vector(9*ACT_W-1 downto 0); -- tap t = fy*FX + fx in byte t, BRAM contract
+    i_step : in std_logic; -- only with o_ready: take the current input channel
+    o_x9 : out std_logic_vector(TAPS*ACT_W-1 downto 0); -- clock after i_step and held, tap t = fy*FX + fx in byte t
     o_k, o_oy, o_ox, o_c : out natural -- indices of the current term, only for the lockstep assert
   );
 end entity;

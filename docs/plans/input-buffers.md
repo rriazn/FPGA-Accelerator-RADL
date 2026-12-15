@@ -32,7 +32,7 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 **The x side of v2, which is Olim's part:**
 - **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:209](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L209)). The core waits in `R_X_CMD` and `R_X_RSP` ([L247-270](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L247-L270)) and gets `i_ce` only in `R_GO` ([L202-203](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L202-L203)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
 - **Writes:** also 1 beat with one in flight (`len = 0`, [L215](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L215)); `W_RSP` waits for B ([L360](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L360)).
-- **Loop order:** k → oy → ox → c → fy → fx ([addr_gen.vhd:73](../../vhdl/src/compute-engine/addr_gen.vhd#L73), [loop_nest.vhd:18](../../vhdl/src/compute-engine/loop_nest.vhd#L18)). k is the outermost loop, so the whole input map is read once for every output channel.
+- **Loop order:** k → oy → ox → c → fy → fx ([addr_gen.vhd:85](../../vhdl/src/compute-engine/addr_gen.vhd#L85), [loop_nest.vhd:18](../../vhdl/src/compute-engine/loop_nest.vhd#L18)). k is the outermost loop, so the whole input map is read once for every output channel.
 - **Expected v2 on the Ultra96:** 35.8 M x terms × 65 clocks + 1.6 M padding terms ≈ 2.33 G clocks, about 23 s per frame.
 - **Lower limit once every x is on chip:** 37.4 M terms at one per clock ≈ 0.37 s per frame. That is still 11× over the 33 ms deadline. 4.1 removes the wait for DDR; meeting the deadline needs 4.2 and 4.3.
 
@@ -41,10 +41,10 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 | Source | Assumption |
 |---|---|
 | [vhdl-accelerator-tasks.md:93](vhdl-accelerator-tasks.md#L93) | "input line buffers (Olim), so fewer DDR accesses" |
-| [vhdl-modules.md:448](vhdl-modules.md#L448) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L465](vhdl-modules.md#L465)) |
+| [vhdl-modules.md:449](vhdl-modules.md#L449) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L466](vhdl-modules.md#L466)) |
 | [architecture-spec.md](architecture-spec.md), L77 up to commit `f2a2add` | The line buffers feed a 3×3 window register. Since 2026-12-14 the spec says instead that they are not built ([L78](architecture-spec.md#L78)) |
-| [vhdl-modules.md:552](vhdl-modules.md#L552), [L570](vhdl-modules.md#L570) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
-| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:217](vhdl-modules.md#L217) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
+| [vhdl-modules.md:554](vhdl-modules.md#L554), [L572](vhdl-modules.md#L572) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
+| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:218](vhdl-modules.md#L218) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
 | [weights-in-bram.md:304](weights-in-bram.md#L304), [L309](weights-in-bram.md#L309) | The line buffers remove the remaining x reads and replace the `R_X_*` path of `conv_engine_v2`. The weight side touches only the w and b ports and the error flag |
 | [perf_model.py:39](../../tools/perf_model.py#L39) | v2 = weights + line buffers: 37.4 M cycles, 20 BRAM36 |
 
@@ -134,7 +134,7 @@ The master offers:
 - Uses 1–2 BRAM36.
 - Matches the plan and spec wording.
 - Map height is unlimited (the limit is 4·C·W bytes).
-- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:570](vhdl-modules.md#L570) want.
+- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:572](vhdl-modules.md#L572) want.
 
 **Cons:**
 - Rewrites three tested modules and their testbenches for no speed gain over A.

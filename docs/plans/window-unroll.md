@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **in progress, tasks 1 and 2 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, tasks 1 to 3 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -26,7 +26,7 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 |---|---|---|---|
 | `input_buf` | gives 1 byte per clock ([input_buf.vhd:89](../../vhdl/src/compute-engine/input_buf.vhd#L89)); a word is one AXI beat, 64 or 128 bit | also gives the whole word; always 128 bit | 1 |
 | `weight_rom` | array of bytes, 1 weight per clock | two banks of 8-byte words, 9 weights per clock ([weight_rom.vhd:37](../../vhdl/src/compute-engine/weight_rom.vhd#L37)) | 2 |
-| MAC | `mac_int8`, one product and the accumulator | new `pe_lane`: 9 products, adder tree, accumulator | 3 |
+| MAC | `mac_int8`, one product and the accumulator | new [pe_lane.vhd](../../vhdl/src/compute-engine/pe_lane.vhd): 9 products, adder tree, accumulator | 3 |
 | Window | none, the core asks for one x per term | new `window_gen`: 9 taps per clock | 4 |
 | `addr_gen` | weight pointer + 1 per term ([addr_gen.vhd:95](../../vhdl/src/compute-engine/addr_gen.vhd#L95)) | a generic: + FY·FX per input channel | 5 |
 | Core | `conv_core_v1`, six loops, a term is 1 MAC | new `conv_core_v3`, four loops, a term is FY·FX MACs | 5 |
@@ -86,13 +86,13 @@ flowchart LR
 | 4 | the sum of the 9 products |
 | 5 | the accumulator; the first term adds the bias |
 
-- First, last, bias and output address travel with the term.
+- First, last, bias and output address travel with the term, and so does a valid bit. A stage without a term is a bubble and changes nothing.
 - `conv_core_v1` has no stages 2 to 4. They cost 3 clocks per layer, none per term.
 
 **`conv_engine_v2`** with `G_WIN : boolean := false`, which needs `G_XBUF`
 - **One core per build (U5):** false = `conv_core_v1` with the `R_X_*` path, true = `conv_core_v3`. Sizing, fill, result FIFO and write FSM are shared.
 - **Checks in the sizing:** FY·FX > 9 (U1), `in_base` not beat aligned (U2), L not 1 or 16 (U11). Each sets the error flag and goes straight to the end-of-layer logic: no core start, no read, no write.
-- **`ce`:** the result FIFO has room, and either the window is loaded or the core shows no term. Without the second case the last result never leaves the pipeline and the layer hangs.
+- **`ce`:** the result FIFO has room. If the window is not loaded, the core keeps its term and sends a bubble down the pipeline. So the last result always drains, also when no window follows.
 - **Beat packer (U6), ZedBoard only:** joins two 64-bit beats into one word, for the fill and for the DDR path. The fill therefore asks for an even number of beats.
 - **Weight range:** w_addr + FY·FX > `G_W_BYTES` sets the error flag.
 
@@ -160,7 +160,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 - **Baseline:** `tests/run_axi_regression.sh --quick` passes 119 of 119 runs on each board, about 12 minutes with both in parallel. The 4.1 stem takes 651,225 cycles (ZedBoard), the reference for task 6.
 - **ROM images:** the regression needs `w_rom.mem`, `b_rom.mem` and `rom_map.txt` in `build/export`. `python/export.py` writes them ([software.md:79](../software.md#L79)); the folder on Olim's machine is older and has none. A fresh run of the script gave 76,432 weights and 336 biases, the sizes in `quant_pkg`, and the same layer weights as the old folder.
 - **Never synthesized:** v2 and 4.1. Olim runs Vivado later, so 4.2 is built in simulation first. The first Vivado run has to answer two questions before any timing work on 4.2:
-  - Do `input_buf` and `weight_rom` land in block RAM (64 + about 20 BRAM36)? Yosys 0.64 says yes for both, on both chips: 60 RAMB36 for `input_buf`, 18 RAMB36 and one RAMB18 for `weight_rom`.
+  - Do `input_buf` and `weight_rom` land in block RAM (64 + about 20 BRAM36)? Yosys 0.64 says yes for both, on both chips: 60 RAMB36 for `input_buf`, 18 RAMB36 and one RAMB18 for `weight_rom`. It also puts the 9 multipliers of `pe_lane` into 9 DSPs.
   - Does 4.1 meet 10 ns?
 - **Other branches:** nothing to merge. `full-burst` holds the same commits.
 
@@ -175,7 +175,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 |---|---|---|---|
 | 1 | Word output. **Done 2026-12-15.** | `input_buf`, `tb_input_buf` | word reads match at `G_DATA_W` = 128, byte reads as before. The word is raw RAM data, defined only for an address inside the buffer |
 | 2 | 9-byte read. **Done 2026-12-15.** | `weight_rom`, `tb_weight_rom`, `TAPS` in `camus_pkg` | every byte address of the image, the last kernel and reads past the end match the image |
-| 3 | 9-tap lane | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls and the int8 extremes |
+| 3 | 9-tap lane. **Done 2026-12-15.** | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls, bubbles and the int8 extremes |
 | 4 | Window loader | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below |
 | 5 | Core | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny layers with random stalls, no lockstep assert, no hang on the last result |
 | 6 | Write FSM | `conv_engine_v2` | all existing runs bit-exact; the 4.1 stem drops from 651 k to about 453 k cycles (ZedBoard) |

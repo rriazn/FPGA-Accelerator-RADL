@@ -474,8 +474,8 @@ Plan: [window-unroll.md](window-unroll.md). It is `conv_core_v1` with 9 taps per
 - **Inside:** `layer_setup`, `loop_nest`, `addr_gen`, `window_gen` and `pe_lane`.
 - **Ports:** as `conv_core_v1`, except:
   - the read port of `window_gen`;
-  - a 72-bit weight input from the 9-byte read of `weight_rom`;
-  - `o_ready`, which is 1 when the current window is loaded.
+  - a 72-bit weight input from the 9-byte read of `weight_rom`.
+- **Window not loaded:** the core keeps its term and sends a bubble, `i_ce` stays 1.
 - **Pipeline:** five stages after the term: ROM and window output, operands, products, tree sum, accumulator (U12). All move only with `i_ce`.
 - **Engine:** used by `conv_engine_v2` with `G_WIN = true`.
 
@@ -508,21 +508,22 @@ entity window_gen is
 end entity;
 ```
 
-### `pe_lane` (4.2)
+### `pe_lane` (4.2, built)
 
-One output channel: 9 MACs, an adder tree over the 9 products, and an accumulator (int32) that sums over the input channels. In 4.2 it is the one lane of `conv_core_v3`. It registers the operands, the products and the tree sum (U12), and the whole pipeline freezes with the core's `ce`.
+One output channel: 9 MACs, an adder tree over the 9 products, and an accumulator (int32) that sums over the input channels. In 4.2 it is the one lane of `conv_core_v3`. It registers the operands, the products and the tree sum (U12). `i_en = 0` freezes every stage; `i_valid = 0` sends a bubble that changes nothing. Testbench `tb_pe_lane.vhd`.
 
 ```vhdl
 entity pe_lane is
   port (
     i_clk, i_rst : in std_logic;
-    i_en : in std_logic;
+    i_en : in std_logic; -- the core's ce
+    i_valid : in std_logic; -- 1 = the inputs are a term
     i_first, i_last : in std_logic; -- first / last input channel of this output pixel
-    i_bias : in acc_t;
-    i_win : in std_logic_vector(9*ACT_W-1 downto 0);
-    i_wgt : in std_logic_vector(9*ACT_W-1 downto 0);
+    i_bias : in acc_t; -- taken with the first term
+    i_win : in std_logic_vector(TAPS*ACT_W-1 downto 0); -- unused taps must be 0
+    i_wgt : in std_logic_vector(TAPS*ACT_W-1 downto 0);
     o_acc : out acc_t;
-    o_acc_valid : out std_logic -- completed sum, one clock pulse, 4 enabled clocks after i_last
+    o_acc_valid : out std_logic -- one clock pulse after the 4th enabled edge, the one that takes i_last is the 1st
   );
 end entity;
 ```

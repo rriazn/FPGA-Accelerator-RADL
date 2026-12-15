@@ -430,7 +430,7 @@ A valid never depends on a ready in the same clock. Once valid is high, it stays
 - **Acceptance limit:** configurable.
 - **Errors:** SLVERR in an address window, switched on and off by an input, so a TB can inject in one run only.
 - **Burst-length limit:** `G_MAX_BURST`; 16 models the ZedBoard's AXI3 port.
-- **Backdoor procedures** for preload and dump ([`vhdl-modules.md:522`](vhdl-modules.md#L522)).
+- **Backdoor procedures** for preload and dump ([`vhdl-modules.md:523`](vhdl-modules.md#L523)).
 
 **Checks** (assertions in the model, the masters and the TBs):
 1. No burst crosses 4 KB. AxLEN + 1 ≤ `G_MAX_BURST`. AxSIZE and AxBURST have their fixed values.
@@ -524,7 +524,7 @@ These are known gaps, deferred on purpose. Each one has an interim value or beha
 | [`vhdl-modules.md:172`](vhdl-modules.md#L172) to `:198` | single-stream entities; `i_cmd_addr` "aligned to the burst start" | multi-stream read master, beat-aligned addresses, whole-transfer `i_cmd_len`, wrapper |
 | [`vhdl-modules.md:203`](vhdl-modules.md#L203) | the requester splits commands | the master splits |
 | [`vhdl-modules.md:263`](vhdl-modules.md#L263) | one command at a time, responses in order | the masters allow several; the v1 engine still uses one |
-| [`vhdl-modules.md:522`](vhdl-modules.md#L522) | model "preloaded from the exported files … dump" | backdoor preload and dump procedures |
+| [`vhdl-modules.md:523`](vhdl-modules.md#L523) | model "preloaded from the exported files … dump" | backdoor preload and dump procedures |
 | [`performance-model.md:27`](performance-model.md#L27) | AXI width 128 (placeholder) | 64 on the ZedBoard (`--axi-bits 64`) |
 | [`deliverable-11-11.md:67`](../deliverable-11-11.md#L67) (L4) | no status | status of this feature |
 

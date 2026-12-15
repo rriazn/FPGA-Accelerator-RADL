@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-15: **in progress, tasks 1 to 3 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
+Status 2026-12-15: **in progress, tasks 1 to 4 of 10 are done (simulation).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). Nothing is open.
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -27,7 +27,7 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | `input_buf` | gives 1 byte per clock ([input_buf.vhd:89](../../vhdl/src/compute-engine/input_buf.vhd#L89)); a word is one AXI beat, 64 or 128 bit | also gives the whole word; always 128 bit | 1 |
 | `weight_rom` | array of bytes, 1 weight per clock | two banks of 8-byte words, 9 weights per clock ([weight_rom.vhd:37](../../vhdl/src/compute-engine/weight_rom.vhd#L37)) | 2 |
 | MAC | `mac_int8`, one product and the accumulator | new [pe_lane.vhd](../../vhdl/src/compute-engine/pe_lane.vhd): 9 products, adder tree, accumulator | 3 |
-| Window | none, the core asks for one x per term | new `window_gen`: 9 taps per clock | 4 |
+| Window | none, the core asks for one x per term | new [window_gen.vhd](../../vhdl/src/compute-engine/window_gen.vhd): 9 taps per clock | 4 |
 | `addr_gen` | weight pointer + 1 per term ([addr_gen.vhd:95](../../vhdl/src/compute-engine/addr_gen.vhd#L95)) | a generic: + FY·FX per input channel | 5 |
 | Core | `conv_core_v1`, six loops, a term is 1 MAC | new `conv_core_v3`, four loops, a term is FY·FX MACs | 5 |
 | Writes | 1 in flight, the FSM waits for B ([conv_engine_v2.vhd:360](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L360)) | 8 in flight, no wait | 6 |
@@ -63,7 +63,7 @@ flowchart LR
 **Terms.** A term is one input channel of one window: FY·FX MACs in one clock. L, the lanes of the input layout, is 1 or 16. A word is one pixel of 16 channels (L = 16), or 16 pixels of a row (L = 1).
 
 **`window_gen`**
-- **Registers:** two, 9 × 128 bit each, used in turn. One is loaded with the tap words of the next (pixel, channel block) while the MACs use the other. It is cleared first, so padding taps and taps at FY·FX and above stay 0.
+- **Registers:** two, 9 × 128 bit each, used in turn. One is loaded with the tap words of the next (pixel, channel block) while the MACs use the other. One bit per tap says whether it was loaded; padding taps and taps at FY·FX and above are not, and read 0. Refilling a register takes at least 2 clocks, so a 1×1 window with a single channel (C mod 16 = 1) loses up to one clock. The network has no such layer.
 - **Iterator (U10):** its own counters walk k → oy → ox → channel block → fy → fx, one tap per clock, with the address steps of `layer_setup`. The step to the next channel block is `x_cblk + x_fx − 1`.
 - **Read port:** a command (offset from `in_base`, valid/ready) and a response (one word, in order, no ready). At most 18 reads are open.
 - **Source per layer:** `input_buf`, or DDR through `axi_master_rd`. With `input_buf` **the loader waits for the end of the fill**, otherwise it loads old words.
@@ -101,7 +101,7 @@ flowchart LR
 - The layer is done when the core is done, the FIFO is empty and the counter is 0.
 - The master issues no burst while 8 wait for B ([axi_master_wr.vhd:145](../../vhdl/src/interface/axi_master_wr.vhd#L145)), and one more command can wait in its slot. So the counter runs 0 to 15, with an overflow assert.
 
-**Resources** (*estimate*): 9 DSP48 instead of 1, 2,304 FF for the window registers, about the same BRAM as 4.1. Yosys counts 60 RAMB36 for `input_buf` (64 before) and 18 for `weight_rom` (17 before). The 9-byte read adds about 750 LUTs.
+**Resources** (*estimate*): 9 DSP48 instead of 1, about the same BRAM as 4.1. `window_gen` takes about 1,900 LUTs and 2,900 FF in Yosys, 2,304 of them the window registers. Yosys counts 60 RAMB36 for `input_buf` (64 before) and 18 for `weight_rom` (17 before). The 9-byte read adds about 750 LUTs.
 
 ## 4. Writes: overlap now, bursts in 4.3
 
@@ -176,7 +176,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | 1 | Word output. **Done 2026-12-15.** | `input_buf`, `tb_input_buf` | word reads match at `G_DATA_W` = 128, byte reads as before. The word is raw RAM data, defined only for an address inside the buffer |
 | 2 | 9-byte read. **Done 2026-12-15.** | `weight_rom`, `tb_weight_rom`, `TAPS` in `camus_pkg` | every byte address of the image, the last kernel and reads past the end match the image |
 | 3 | 9-tap lane. **Done 2026-12-15.** | new `pe_lane`, `tb_pe_lane` | random windows match a reference sum, with `ce` stalls, bubbles and the int8 extremes |
-| 4 | Window loader | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below |
+| 4 | Window loader. **Done 2026-12-15.** | new `window_gen`, `tb_window_gen` | windows match the layout formula, for the cases below; 16 clocks per window like `b1c1`, 9 like the stem |
 | 5 | Core | `addr_gen` (generic), new `conv_core_v3`, `tb_conv_core_v3` | bit-exact on the tiny layers with random stalls, no lockstep assert, no hang on the last result |
 | 6 | Write FSM | `conv_engine_v2` | all existing runs bit-exact; the 4.1 stem drops from 651 k to about 453 k cycles (ZedBoard) |
 | 7 | Engine | `conv_engine_v2`, `conv_accel_top`, both wrappers, the three engine testbenches | the runs below pass |

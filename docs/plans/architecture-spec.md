@@ -16,6 +16,7 @@ An int8 convolution accelerator in the programmable logic (PL) of the Avnet Ultr
 | Feature map layout | 16-channel-blocked with a lanes parameter L (D3), section 3 |
 | Requant multiplier | 16 bit, used by the ARM from v1 and by hardware from 4.6 (D6) |
 | Dataflow | output stationary, output parallel (plan) |
+| Layer limits from v3 (4.2) | FY·FX ≤ 9, IN_LANES 1 or 16, IN_BASE beat aligned; any other layer ends with STATUS.error ([window-unroll.md](window-unroll.md), U1, U2, U11) |
 
 ## 2. System
 
@@ -74,7 +75,10 @@ Register file, control FSM and address generator, AXI master (single-beat reads)
 
 Per output pixel, the array computes 16 output channels at once for **one input channel per cycle**:
 
-- **Input path:** input line buffers in BRAM, with `FY` rows buffered, feed a 3x3 window register. Buffer size is C x W x FY bytes; for our network the largest is **2,688 B** (*estimate*), so it fits easily.
+- **Input path:** built differently from the original line-buffer plan.
+  - The whole input map sits in BRAM, in `input_buf` (4.1 option A, [input-buffers.md](input-buffers.md)).
+  - `window_gen` loads the FY·FX tap words of a pixel into a window register and feeds one input channel per clock (4.2, [window-unroll.md](window-unroll.md)).
+  - The line buffers (C x W x FY bytes, at most 2,688 B for our network) are not built.
 - **Weights:** all 76,432 weights (plus 1,344 B of bias) resident in BRAM. The array needs 16 x 9 = 144 weights per cycle (1,152 bit), so the weight memory is banked per output lane. Roughly 16 BRAM36 are needed for bandwidth and 17 to 19 for capacity, depending on whether the parity bits can be used (*estimate*; check BRAM port widths and capacity in the datasheet).
 - **PE array:** 16 lanes x 9 MACs = 144 DSP48E2 (72 with int8 packing, step 4.5), each lane with an adder tree over its 9 products.
 - **Accumulation:** 16 accumulators, initialized with the bias, accumulate over the input channels (output stationary). After C cycles one output pixel for 16 channels is complete.
@@ -105,7 +109,7 @@ Cycles = OH x OW x ceil(K/16) x C.
 
 1. **Owners (D1)** and **tools, Vivado version, board revision, ARM OS (D4).**
 2. **Weight loading.** The plan says all weights are resident in BRAM and that any network runs. At runtime from DDR via the AXI master supports other networks but is limited by BRAM capacity; initializing BRAM at synthesis from the `.mem` files is simpler but fixes the network. v1 reads weights from DDR directly, so this only matters from step 4.1.
-3. **Loop order.** Pixel-outer with the K blocks inside reads each input once, because all weights are on-chip. Output-channel passes outermost would re-read the input per pass. Decide in 4.1 to 4.3.
+3. **Loop order.** Pixel-outer with the K blocks inside reads each input once, because all weights are on-chip. Output-channel passes outermost would re-read the input per pass. Decide in 4.1 to 4.3. **Status 2026-12-14:** 4.1 and 4.2 keep k outermost, and the input is read once because it sits in `input_buf`. 4.3 decides the order, together with the write bursts ([I7](input-buffers.md#L363)).
 4. **Completion signalling:** polling or an interrupt.
 5. **Lanes beyond K** written as zero (proposal) or left undefined.
 6. **Shortcut branch width in step 4.6.** The requantized shortcut is added before clipping and may fall outside int8; it must be kept wider than int8, or clipped in the model after an accuracy check.

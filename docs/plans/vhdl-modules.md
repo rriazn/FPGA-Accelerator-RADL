@@ -31,15 +31,16 @@ Companion to `architecture-spec.md` (behavior, layout, registers), `architecture
 | `axi_pkg` (AXI constants, per-board limits, burst split rule) | `../axi_pkg.vhd` | v1, target | 2.3 | Sys |
 | `mac_int8` | `mac_int8.vhd` | v1 | 1.1 | Core |
 | `conv_engine_v1` | `conv_engine_v1.vhd` | v1 | 2.1 | Core |
-| `conv_engine_v2` | `conv_engine_v2.vhd` | v2 | 4.1 | Core |
+| `conv_engine_v2` | `conv_engine_v2.vhd` | v2, v3 with `G_WIN` | 4.1, 4.2 | Core |
+| `conv_core_v3` | `conv_core_v3.vhd` | v3 (`G_WIN`) | 4.2 | Core |
 | `conv_accel_top` | `../conv_accel_top.vhd` | v1, target | 2.3 | Core, Sys |
-| `weight_rom` | `weight_rom.vhd` | v2 | 4.1 | Core |
-| `input_buf` | `input_buf.vhd` | v2 with `G_XBUF` | 4.1 | Core |
+| `weight_rom` | `weight_rom.vhd` | v2, v3 (9-byte read) | 4.1, 4.2 | Core |
+| `input_buf` | `input_buf.vhd` | v2 with `G_XBUF`, v3 | 4.1 | Core |
 | `weight_store` | `weight_store.vhd` | target (4.3) | 4.1 | Core |
 | `weight_loader` | `weight_loader.vhd` | target (4.3) | 4.1 | Core |
-| `line_buffer` | `line_buffer.vhd` | target | 4.1 | Core |
-| `window_gen` | `window_gen.vhd` | target | 4.2 | Core |
-| `pe_lane` | `pe_lane.vhd` | target | 4.2 | Core |
+| `line_buffer` | `line_buffer.vhd` | not built (4.1 took option A) | 4.1 | Core |
+| `window_gen` | `window_gen.vhd` | v3, target | 4.2 | Core |
+| `pe_lane` | `pe_lane.vhd` | v3, target | 4.2 | Core |
 | `pe_array` | `pe_array.vhd` | target | 4.3, 4.4 | Core |
 | `layer_sequencer` | `layer_seq.vhd` | target | 4.1 to 4.3 | Core |
 | `requant` | `requant.vhd` | 4.6 | 1.2 | Core |
@@ -333,6 +334,12 @@ end entity;
   - Otherwise (**DDR fallback**) the layer runs with the per-term x reads above. The core start is still delayed by the sizing clocks.
   - A read error during the fill sets the error flag like any bus error.
   - Tested by `tb_conv_engine_v1`, `tb_conv_engine_axi` and `tb_conv_accel_top` with `-gG_ENGINE=2 -gG_XBUF=true`: the fill beats and bursts are counted, and the fallback is forced with `-gG_XBUF_BYTES=64` or `-gG_IN_OFF=3`.
+- **3×3 window, `G_WIN = true`** (4.2, planned: [window-unroll.md](window-unroll.md)). It needs `G_XBUF = true`.
+  - The build has one core, `conv_core_v3`, 9 taps per clock. `conv_core_v1` and the `R_X_*` path are only in builds without `G_WIN` (U5).
+  - A layer over `G_XBUF_BYTES` runs on the same core: `window_gen` reads its tap words from DDR (U2).
+  - FY·FX > 9 (U1), a misaligned `in_base` (U2) or `in_lanes` other than 1 and 16 (U11) ends at once with STATUS.error, no reads and no writes.
+  - On the ZedBoard a beat packer joins two read beats into one 128-bit word, for the fill and for the DDR path (U6).
+- **Writes in flight** (4.2, planned, U9), in every build: the write FSM no longer waits for each B. The master issues at most 8 bursts that wait for B.
 
 ---
 
@@ -361,7 +368,11 @@ entity weight_rom is
 end entity;
 ```
 
-One clock read latency, no reset. The full 32 bit address is compared with the size before any `to_integer`, so addresses near 2^32 read 0 and do not abort the simulation. The init functions read exactly `G_W_BYTES` and `G_B_WORDS` non-empty lines with `hread` and fail at elaboration on a missing file or a different line count, so a wrong path never gives a ROM of zeros. Both arrays carry `rom_style = "block"`; whether Vivado finds a bare file name and keeps `hread` is checked in task 7 of the plan. The address of a layer is its offset from `rom_map.txt` (W_BASE and B_BASE of v2). The ROM is byte wide for v2; the banked layout for 4.2/4.3 is `weight_store` below.
+One clock read latency, no reset. The full 32 bit address is compared with the size before any `to_integer`, so addresses near 2^32 read 0 and do not abort the simulation. The init functions read exactly `G_W_BYTES` and `G_B_WORDS` non-empty lines with `hread` and fail at elaboration on a missing file or a different line count, so a wrong path never gives a ROM of zeros. Both arrays carry `rom_style = "block"`; whether Vivado finds a bare file name and keeps `hread` is checked in task 7 of the plan. The address of a layer is its offset from `rom_map.txt` (W_BASE and B_BASE of v2). The ROM is byte wide for v2.
+- **4.2 (planned, [window-unroll.md](window-unroll.md) U3):**
+  - a 9-byte read returns bytes [a, a + 9) of the same image: two 128-bit words through both ports, then a byte shift;
+  - `o_w_data` is byte 0 of it.
+- **4.3:** needs the lane banks of `weight_store` below. The 9-byte read is not reused there.
 
 ### `input_buf` (4.1, option A)
 
@@ -389,6 +400,9 @@ end entity;
 - **Out-of-range reads:** the beat index uses only the low address bits, so the array is never indexed out of range. The full address is compared with `G_BYTES` before any `to_integer`, and padding addresses, which wrap high, read 0.
 - **Byte select:** a loop with constant slice bounds, as in `conv_engine_v1`.
 - **Inference:** `ram_style = "block"`. At 256 KB it needs 64 BRAM36 (*estimate*: 16,384 × 128 bit on the Ultra96, 32,768 × 64 bit on the ZedBoard). Not synthesized yet.
+- **4.2 (planned, [window-unroll.md](window-unroll.md) U6):**
+  - instantiated with `G_DATA_W` = 128 on both boards; the engine packs the ZedBoard's beats into words;
+  - one new output, the whole word, for `window_gen`.
 
 ### `weight_store` (4.1, target design 4.3, not used by v2)
 
@@ -449,31 +463,56 @@ end entity;
 
 Capacity C x W x FY: at most 2,688 B for our network (spec, section 6.2). Generic maximum capacity for the runtime-sized layers.
 
-### `window_gen` (4.2)
+The line buffer is not built: 4.1 took option A, the whole input map in `input_buf` ([input-buffers.md](input-buffers.md), I4).
 
-Turns the column stream from `line_buffer` into a 3x3 window of **one input channel** per cycle, handling stride and zero padding at the borders.
+### `conv_core_v3` (4.2, planned)
+
+Plan: [window-unroll.md](window-unroll.md). It is `conv_core_v1` with 9 taps per clock.
+- **Loop:** `loop_nest` gets the config with fy = fx = 1, so a term is one input channel of a window, FY·FX MACs in one clock (k → oy → ox → c).
+- **`addr_gen`:** a generic makes the c step of the weight pointer FY·FX.
+- **Inside:** `layer_setup`, `loop_nest`, `addr_gen`, `window_gen` and `pe_lane`.
+- **Ports:** as `conv_core_v1`, except:
+  - the read port of `window_gen`;
+  - a 72-bit weight input from the 9-byte read of `weight_rom`;
+  - `o_ready`, which is 1 when the current window is loaded.
+- **Pipeline:** five stages after the term: ROM and window output, operands, products, tree sum, accumulator (U12). All move only with `i_ce`.
+- **Engine:** used by `conv_engine_v2` with `G_WIN = true`.
+
+### `window_gen` (4.2, planned)
+
+Feeds the 9 taps of **one input channel** per clock (plan: [window-unroll.md](window-unroll.md)). The tap words come from `input_buf`, or from DDR for a layer that does not fit.
+- **Registers:** two window registers of 9 × 128 bit, used in turn. One is filled with the tap words of the next (pixel, channel block) while the MACs use the other.
+- **Zeros:** a register is cleared before it is loaded. Padding taps are not read and stay 0, and so do taps at FY·FX and above.
+- **Iterator:** its own counters walk k → oy → ox → channel block → fy → fx, one tap per clock, with the steps from `layer_setup` (U10). A simulation assert in `conv_core_v3` compares the window's indices with the core's at every term.
+- **Output:** a window serves min(L, C − cblk · L) clocks, byte (c mod L) of each tap word.
 
 ```vhdl
 entity window_gen is
   port (
     i_clk, i_rst : in std_logic;
-    i_cfg : in layer_cfg_t;
-    i_col_valid : in std_logic; o_col_ready : out std_logic;
-    i_col_data : in std_logic_vector(3*LANES*ACT_W-1 downto 0);
-    i_lane_sel : in unsigned(3 downto 0); -- which channel of the block this cycle
-    o_win : out std_logic_vector(9*ACT_W-1 downto 0);
-    o_win_valid : out std_logic
+    i_cfg : in layer_cfg_t; -- as latched by the core, in_base = 0
+    i_const : in addr_const_t; -- from the core's layer_setup
+    i_start : in std_logic;
+    i_src_ok : in std_logic; -- 1 once the source holds the layer: after the fill, or at once for DDR
+    o_rd_valid : out std_logic; -- read command for one 128-bit word
+    i_rd_ready : in std_logic; -- always 1 from input_buf
+    o_rd_addr : out unsigned(AXI_ADDR_W-1 downto 0); -- byte offset of the word from in_base
+    i_rsp_valid : in std_logic; -- words come in command order, there is no ready
+    i_rsp_word : in std_logic_vector(LANES*ACT_W-1 downto 0);
+    o_ready : out std_logic; -- current window loaded
+    i_step : in std_logic; -- the core's ce while it runs: next input channel
+    o_x9 : out std_logic_vector(9*ACT_W-1 downto 0); -- tap t = fy*FX + fx in byte t, BRAM contract
+    o_k, o_oy, o_ox, o_c : out natural -- indices of the current term, only for the lockstep assert
   );
 end entity;
 ```
 
 ### `pe_lane` (4.2)
 
-One output channel: 9 MACs, an adder tree over the 9 products, and an accumulator (int32) that sums over the input channels.
+One output channel: 9 MACs, an adder tree over the 9 products, and an accumulator (int32) that sums over the input channels. In 4.2 it is the one lane of `conv_core_v3`. It registers the operands, the products and the tree sum (U12), and the whole pipeline freezes with the core's `ce`.
 
 ```vhdl
 entity pe_lane is
-  generic ( PIPE : natural := 1 );
   port (
     i_clk, i_rst : in std_logic;
     i_en : in std_logic;
@@ -482,7 +521,7 @@ entity pe_lane is
     i_win : in std_logic_vector(9*ACT_W-1 downto 0);
     i_wgt : in std_logic_vector(9*ACT_W-1 downto 0);
     o_acc : out acc_t;
-    o_acc_valid : out std_logic -- completed sum, one cycle after last (plus pipeline)
+    o_acc_valid : out std_logic -- completed sum, one clock pulse, 4 enabled clocks after i_last
   );
 end entity;
 ```
@@ -612,7 +651,8 @@ camus_pkg ─┬─ layer_setup ─ loop_nest ─ addr_gen ─┐
            ├─ axi_master_rd/wr ───────────────────┤
            └─ mac_int8 ───────────────────────────┘
 
-v1 working ─ weight_rom + input_buf in conv_engine_v2 (4.1, built) ─ window_gen + pe_lane (4.2)
+v1 working ─ weight_rom + input_buf in conv_engine_v2 (4.1, built)
+           ─ window_gen + pe_lane in conv_core_v3, conv_engine_v2 with G_WIN (4.2, planned: window-unroll.md)
            ─ pe_array + layer_sequencer (4.3) ─ pipelining (4.4)
            ─ requant + skip_reader + writeback FUSED (4.6)
 ```

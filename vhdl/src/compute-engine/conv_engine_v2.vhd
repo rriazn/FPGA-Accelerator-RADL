@@ -4,13 +4,16 @@
 -- i_cfg.w_base and i_cfg.b_base are byte offsets into the ROMs (rom_map.txt), not DDR addresses
 -- a padding term needs no read at all and gets i_ce at once
 -- an offset outside the ROMs (or a misaligned bias offset) sets the error flag, the layer runs to the end
--- write side, fifo, done and error as in v1: o_done after the last write response, o_error is a pulse together with it
+-- fifo, done and error as in v1: o_done after the last write response, o_error is a pulse together with it
+-- Author: Olimjon Mirzayusupov (writes in flight, task 4.2, docs/plans/window-unroll.md U9): the write side sends the next
+-- result as soon as command and data of the last one are taken and does not wait for its response; a counter holds the
+-- writes without a response, axi_master_wr allows 8 bursts on the bus
 -- Author: Olimjon Mirzayusupov (input buffer G_XBUF, task 4.1 option A, docs/plans/input-buffers.md)
 -- G_XBUF = true: at start the input size ceil(c / in_lanes) * in_lanes * h * w is summed, one channel block per clock;
 -- if it fits G_XBUF_BYTES and in_base is beat aligned, the input is read into input_buf with commands of up to 256 beats,
 -- the core gets i_cfg with in_base = 0 so its x addresses are buffer offsets, and it runs one term per clock once the
 -- fill is done; otherwise (DDR fallback) the layer runs as without G_XBUF, one x read per term
--- G_XBUF = false: the engine as above, cycle for cycle
+-- G_XBUF = false: the engine as above
 library ieee;
 use ieee.numeric_std.all;
 use ieee.std_logic_1164.all;
@@ -77,7 +80,8 @@ architecture rtl of conv_engine_v2 is
     type rstate_t is (R_IDLE, R_X_CMD, R_X_RSP, R_GO);
     -- input buffer: sizing at start, then the core start and the fill
     type xstate_t is (X_IDLE, X_HW, X_HWL, X_SUM, X_GO, X_RUN);
-    type wstate_t is (W_IDLE, W_SEND, W_RSP);
+    type wstate_t is (W_IDLE, W_SEND);
+    constant C_MAX_OPEN : natural := 15; -- more than the master can hold: 8 on the bus, one in its command slot, the one in W_SEND
     type addr_fifo_t is array (0 to G_FIFO_DEPTH-1) of unsigned(AXI_ADDR_W-1 downto 0);
     type data_fifo_t is array (0 to G_FIFO_DEPTH-1) of acc_t;
 
@@ -134,10 +138,13 @@ architecture rtl of conv_engine_v2 is
     signal s_wr_addr : unsigned(AXI_ADDR_W-1 downto 0) := (others => '0');
     signal s_wr_data : acc_t := (others => '0');
     signal s_aw_sent, s_w_sent : std_logic := '0';
+    signal s_open : natural range 0 to C_MAX_OPEN := 0; -- writes taken from the fifo whose response is not here yet
 
     -- control
     signal s_busy : std_logic := '0';
     signal s_core_done_seen : std_logic := '0';
+    -- Author: Olimjon Mirzayusupov: errors only ever set s_err; "s_err <= s_err or ..." in two places of one process loses a
+    -- read error that comes in the same clock as a clean write response, because the last assignment wins
     signal s_err : std_logic := '0';
     signal s_cycles : unsigned(31 downto 0) := (others => '0');
 begin
@@ -258,7 +265,9 @@ begin
                 when R_X_RSP =>
                     if i_rd_rsp_valid = '1' then
                         s_x_f <= pick_i8(i_rd_rsp_data, s_x_addr_q);
-                        s_err <= s_err or i_rd_rsp_error;
+                        if i_rd_rsp_error = '1' then
+                            s_err <= '1';
+                        end if;
                         s_rstate <= R_GO;
                     end if;
                 when R_GO =>
@@ -324,7 +333,9 @@ begin
                             assert s_rsp_left /= 0 report "conv_engine_v2: read response without a fill command" severity failure;
                             s_wr_idx <= s_wr_idx + 1;
                             s_rsp_left <= s_rsp_left - 1;
-                            s_err <= s_err or i_rd_rsp_error;
+                            if i_rd_rsp_error = '1' then
+                                s_err <= '1';
+                            end if;
                             if s_rsp_left = 1 then
                                 s_fill_done <= '1';
                             end if;
@@ -332,14 +343,14 @@ begin
                 end case;
             end if;
 
-            -- write side: results of the core into the fifo, one entry at a time to the master
+            -- write side: results of the core into the fifo, from there to the master, without waiting for the responses
             v_push := s_out_we = '1';
             v_pop := false;
             v_aw_hs := i_wr_cmd_ready = '1' and s_aw_sent = '0';
             v_w_hs := i_wr_data_ready = '1' and s_w_sent = '0';
             case s_wstate is
                 when W_IDLE =>
-                    if s_f_cnt > 0 then
+                    if s_f_cnt > 0 and s_open < C_MAX_OPEN then
                         s_wr_addr <= s_f_addr(s_f_rp);
                         s_wr_data <= s_f_data(s_f_rp);
                         v_pop := true;
@@ -355,14 +366,20 @@ begin
                         s_w_sent <= '1';
                     end if;
                     if (s_aw_sent = '1' or v_aw_hs) and (s_w_sent = '1' or v_w_hs) then
-                        s_wstate <= W_RSP;
-                    end if;
-                when W_RSP =>
-                    if i_wr_done = '1' then
-                        s_err <= s_err or i_wr_error;
                         s_wstate <= W_IDLE;
                     end if;
             end case;
+            if i_wr_done = '1' then
+                assert s_open > 0 report "conv_engine_v2: write response without a write" severity failure;
+                if i_wr_error = '1' then
+                    s_err <= '1';
+                end if;
+            end if;
+            if v_pop and i_wr_done = '0' then
+                s_open <= s_open + 1;
+            elsif not v_pop and i_wr_done = '1' then
+                s_open <= s_open - 1;
+            end if;
 
             assert not (v_push and s_f_cnt = G_FIFO_DEPTH and not v_pop) report "result fifo overflow" severity failure;
             if v_push then
@@ -400,7 +417,7 @@ begin
                 if s_core_done = '1' then
                     s_core_done_seen <= '1';
                 end if;
-                if s_core_done_seen = '1' and s_f_cnt = 0 and s_wstate = W_IDLE then
+                if s_core_done_seen = '1' and s_f_cnt = 0 and s_open = 0 then
                     s_busy <= '0';
                     s_core_done_seen <= '0';
                     o_done <= '1';
@@ -412,6 +429,7 @@ begin
             if i_rst = '1' then
                 s_rstate <= R_IDLE;
                 s_wstate <= W_IDLE;
+                s_open <= 0;
                 s_f_wp <= 0;
                 s_f_rp <= 0;
                 s_f_cnt <= 0;

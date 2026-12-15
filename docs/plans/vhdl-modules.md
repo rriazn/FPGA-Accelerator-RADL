@@ -60,6 +60,7 @@ Constants, types and helper functions shared by all modules. The current version
 
 ```vhdl
 constant LANES : natural := 16;
+constant TAPS : natural := 9; -- MACs per lane and clock (4.2)
 constant ACT_W : natural := 8;
 constant ACC_W : natural := 32;
 constant MULT_W : natural := 16; -- D6
@@ -363,15 +364,15 @@ entity weight_rom is
     i_w_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset
     i_b_addr : in unsigned(AXI_ADDR_W-1 downto 0); -- byte offset, bits 1:0 ignored
     o_w_data : out act_t; -- clock after i_en, 0 if i_w_addr >= G_W_BYTES
+    o_w9_data : out std_logic_vector(TAPS*ACT_W-1 downto 0); -- same clock, byte t is the weight at i_w_addr + t, 0 past the image
     o_b_data : out acc_t -- clock after i_en, 0 if i_b_addr/4 >= G_B_WORDS
   );
 end entity;
 ```
 
 One clock read latency, no reset. The full 32 bit address is compared with the size before any `to_integer`, so addresses near 2^32 read 0 and do not abort the simulation. The init functions read exactly `G_W_BYTES` and `G_B_WORDS` non-empty lines with `hread` and fail at elaboration on a missing file or a different line count, so a wrong path never gives a ROM of zeros. Both arrays carry `rom_style = "block"`; whether Vivado finds a bare file name and keeps `hread` is checked in task 7 of the plan. The address of a layer is its offset from `rom_map.txt` (W_BASE and B_BASE of v2). The ROM is byte wide for v2.
-- **4.2 (planned, [window-unroll.md](window-unroll.md) U3):**
-  - a 9-byte read returns bytes [a, a + 9) of the same image: two 128-bit words through both ports, then a byte shift;
-  - `o_w_data` is byte 0 of it.
+- **4.2 ([window-unroll.md](window-unroll.md) U3), built:** `o_w9_data` gives bytes [a, a + 9) of the same image in one clock.
+  - The weights sit in an even and an odd bank of 8-byte words, followed by a byte rotation. `o_w_data` is byte 0 of the result.
 - **4.3:** needs the lane banks of `weight_store` below. The 9-byte read is not reused there.
 
 ### `input_buf` (4.1, option A)

@@ -41,10 +41,10 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 | Source | Assumption |
 |---|---|
 | [vhdl-accelerator-tasks.md:93](vhdl-accelerator-tasks.md#L93) | "input line buffers (Olim), so fewer DDR accesses" |
-| [vhdl-modules.md:447](vhdl-modules.md#L447) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L464](vhdl-modules.md#L464)) |
+| [vhdl-modules.md:448](vhdl-modules.md#L448) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L465](vhdl-modules.md#L465)) |
 | [architecture-spec.md](architecture-spec.md), L77 up to commit `f2a2add` | The line buffers feed a 3×3 window register. Since 2026-12-14 the spec says instead that they are not built ([L78](architecture-spec.md#L78)) |
-| [vhdl-modules.md:550](vhdl-modules.md#L550), [L568](vhdl-modules.md#L568) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
-| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:216](vhdl-modules.md#L216) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
+| [vhdl-modules.md:551](vhdl-modules.md#L551), [L569](vhdl-modules.md#L569) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
+| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:217](vhdl-modules.md#L217) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
 | [weights-in-bram.md:304](weights-in-bram.md#L304), [L309](weights-in-bram.md#L309) | The line buffers remove the remaining x reads and replace the `R_X_*` path of `conv_engine_v2`. The weight side touches only the w and b ports and the error flag |
 | [perf_model.py:39](../../tools/perf_model.py#L39) | v2 = weights + line buffers: 37.4 M cycles, 20 BRAM36 |
 
@@ -134,7 +134,7 @@ The master offers:
 - Uses 1–2 BRAM36.
 - Matches the plan and spec wording.
 - Map height is unlimited (the limit is 4·C·W bytes).
-- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:568](vhdl-modules.md#L568) want.
+- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:569](vhdl-modules.md#L569) want.
 
 **Cons:**
 - Rewrites three tested modules and their testbenches for no speed gain over A.
@@ -236,7 +236,7 @@ The cache holds one layer's whole input map: ceil(C/L)·L·H·W bytes. Largest l
 | BRAM36 used | | 16 | 32 | 64 |
 
 - 256 KB covers every layer input of ResNet-8, ResNet-20 and ResNet-18.
-  - ResNet-18's first layer, 3×224×224, is the one exception to the table above. It fits only as plain planes, with `in_lanes = 1` (147 KB, [camus_pkg.vhd:31](../../vhdl/src/camus_pkg.vhd#L31)).
+  - ResNet-18's first layer, 3×224×224, is the one exception to the table above. It fits only as plain planes, with `in_lanes = 1` (147 KB, [camus_pkg.vhd:33](../../vhdl/src/camus_pkg.vhd#L33)).
   - In the 16-lane layout that layer needs 784 KB and runs with the DDR fallback.
 - With the ROM's 20 BRAM36 the total is 84 BRAM36: it fits the ZedBoard (140) and the Ultra96 (216).
 - Only the layer shapes of the other models matter here. Their weights do not fit the 76 KB ROM ([W3](weights-in-bram.md#L21)), so they cannot run end to end.

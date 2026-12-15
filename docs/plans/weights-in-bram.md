@@ -19,7 +19,7 @@ Status 2026-12-15: implemented and passing in simulation; Task 7 (synthesis, boa
 | W1 | How are the weights loaded? | BRAM init from `.mem` files at synthesis; no weight load path from DDR. This settles open point 2 of the spec for v2. |
 | W2 | How does the driver select a layer's weights? | W_BASE and B_BASE are **byte offsets into the ROMs** (v2). No register map change; `addr_gen` pointers are unchanged. |
 | W3 | Generality (random layers, task 5.3, `tiny_*` testbenches) | **ROM only.** A random layer points W_BASE/B_BASE at any offset inside the network image and uses those bytes as its weights; the reference model reads the same image. Limit: a layer's weights must fit in the image (76,432 B, 336 biases). |
-| W4 | ROM shape | **Byte-wide**, plain `[K][C][FY][FX]` order, same as the `.mem` files. Re-banked in 4.2/4.3 when the PE array exists. |
+| W4 | ROM shape | **Byte-wide**, plain `[K][C][FY][FX]` order, same as the `.mem` files. Re-banked in 4.2/4.3 when the PE array exists. 4.2 (2026-12-15): two banks of 8-byte words inside `weight_rom`, same image and same byte offsets. |
 | W5 | v1 next to v2 | New `conv_engine_v2.vhd`, generic `G_ENGINE` in `conv_accel_top`, read-only VERSION register at 0x44 (v1 reads 0 there already, it is reserved). v1 stays buildable. |
 
 Proposals inside this plan (not decided, strike if unwanted): ROM sizes as constants in the generated `quant_pkg.vhd` (Task 1); out-of-range ROM offsets set STATUS.error (Task 3); the `--sim-rom` option of the stand-in (Task 6).
@@ -308,7 +308,7 @@ v1 needs about 45 clocks of logic plus about 230 ns of DDR wait per MAC ([addr-g
 1. **ROM checksum (proposal).** A read-only register with a checksum of the ROM image (generated into `quant_pkg`), compared by the driver with `w_rom.mem`, would turn a stale bitstream (review focus 1) into a clear error instead of wrong logits. Not part of the tasks above.
 2. **Merge with the line buffers.** Olim's input line buffers replace the `R_X_*` path of the same engine. Agree who edits `conv_engine_v2.vhd` first; the weight side touches only the `w`/`b` ports and the error flag.
 3. **Re-banking for 4.2/4.3.** The byte-wide ROM gives one weight per clock. The 9-tap and 16-lane steps need a new image layout from `export.py` and the banked `weight_store` of `vhdl-modules.md`; W_BASE/B_BASE stay offsets.
-   - **4.2 settled (2026-12-14):** no new layout. A 9-byte read from the existing image serves the 9 taps ([window-unroll.md](window-unroll.md), U3).
+   - **4.2 settled (2026-12-14):** no new layout. A 9-byte read from the existing image serves the 9 taps, built in `weight_rom` ([window-unroll.md](window-unroll.md), U3).
    - **4.3:** still needs per-lane banks. The 9-byte reader is not reused there: aligned 72-bit kernel words need no byte shifter.
 4. **Ultra96.** BRAM count and the ROM path are checked on the ZedBoard only; repeat Task 7 steps 2 and 3 for the Ultra96 wrapper.
 

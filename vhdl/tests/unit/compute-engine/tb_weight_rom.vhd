@@ -1,5 +1,7 @@
 -- Author: Roman Riazanov
 -- self-checking unit testbench for weight_rom, reference image from rom_image_pkg (not from the RTL init function)
+-- Author: Olimjon Mirzayusupov (9-byte read, task 4.2): o_w9_data is checked at every byte address of the image, so at
+-- every offset inside a word and across its end, plus held and out of range (bytes past the image are 0, no wrap at 2^32)
 -- needs build/export from python/export.py
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/weight_rom.vhd tests/unit/compute-engine/tb_weight_rom.vhd
@@ -28,6 +30,7 @@ architecture sim of tb_weight_rom is
     signal s_b_addr : unsigned(AXI_ADDR_W - 1 downto 0) := (others => '0');
     signal s_w_data : act_t;
     signal s_b_data : acc_t;
+    signal s_w9_data : std_logic_vector(TAPS * ACT_W - 1 downto 0);
     signal s_done : boolean := false;
 begin
 
@@ -55,6 +58,7 @@ begin
             i_w_addr => s_w_addr,
             i_b_addr => s_b_addr,
             o_w_data => s_w_data,
+            o_w9_data => s_w9_data,
             o_b_data => s_b_data
         );
 
@@ -92,6 +96,25 @@ begin
             end if;
         end procedure chk_w;
 
+        -- Author: Olimjon Mirzayusupov (9-byte read): byte t is the weight at w_addr + t, 0 past the image
+        procedure chk_w9(w_addr : unsigned(AXI_ADDR_W - 1 downto 0); what : string) is
+            variable v_a : unsigned(AXI_ADDR_W downto 0); -- one bit more, the last bytes of the address space must not wrap
+            variable v_exp, v_got : act_t;
+        begin
+            for t in 0 to TAPS - 1 loop
+                v_a := resize(w_addr, AXI_ADDR_W + 1) + t;
+                v_exp := (others => '0');
+                if v_a < W_ROM_BYTES then
+                    v_exp := C_W_REF(to_integer(v_a));
+                end if;
+                v_got := signed(s_w9_data(ACT_W * t + ACT_W - 1 downto ACT_W * t));
+                if v_got /= v_exp then
+                    fail(what & ": w9 byte " & integer'image(t) & " at 0x" & to_hstring(w_addr) & " is " & integer'image(to_integer(v_got))
+                         & ", expected " & integer'image(to_integer(v_exp)));
+                end if;
+            end loop;
+        end procedure chk_w9;
+
         procedure chk_b(exp : acc_t; what : string) is
         begin
             if s_b_data /= exp then
@@ -121,6 +144,7 @@ begin
         for i in 0 to W_ROM_BYTES - 1 loop
             read_both(ua(i), ua(4 * (i mod B_ROM_WORDS)));
             chk_w(C_W_REF(i), "weight " & integer'image(i));
+            chk_w9(ua(i), "weight sweep");
             chk_b(C_B_REF(i mod B_ROM_WORDS), "bias via weight sweep " & integer'image(i));
         end loop;
 
@@ -140,6 +164,7 @@ begin
             v_b_off := natural(floor(v_r * real(B_ROM_WORDS)));
             read_both(ua(v_w_off), ua(4 * v_b_off));
             chk_w(C_W_REF(v_w_off), "hold setup w");
+            chk_w9(ua(v_w_off), "hold setup");
             chk_b(C_B_REF(v_b_off), "hold setup b");
             v_prev_w := s_w_data;
             v_prev_b := s_b_data;
@@ -154,6 +179,7 @@ begin
                 wait until rising_edge(s_clk);
                 wait for 1 ns;
                 chk_w(v_prev_w, "hold w, rep " & integer'image(rep));
+                chk_w9(ua(v_w_off), "hold, rep " & integer'image(rep));
                 chk_b(v_prev_b, "hold b, rep " & integer'image(rep));
             end loop;
         end loop;
@@ -176,6 +202,18 @@ begin
         read_both(ua(W_ROM_BYTES + 1), ua(4 * B_ROM_WORDS + 3));
         chk_w(to_signed(0, ACT_W), "w_addr = W_ROM_BYTES + 1");
         chk_b(to_signed(0, ACC_W), "b_addr = 4 * B_ROM_WORDS + 3");
+        -- Author: Olimjon Mirzayusupov (9-byte read): around both ends of the image and at the top of the address space
+        for a in 0 to 40 loop
+            read_both(ua(v_w_nz), ua(0));
+            read_both(ua(W_ROM_BYTES - 20 + a), ua(0));
+            chk_w9(ua(W_ROM_BYTES - 20 + a), "end of the image");
+            read_both(ua(v_w_nz), ua(0));
+            read_both(x"FFFFFFFF" - a, ua(0));
+            chk_w9(x"FFFFFFFF" - a, "top of the address space");
+            read_both(ua(v_w_nz), ua(0));
+            read_both(x"80000000" + a, ua(0));
+            chk_w9(x"80000000" + a, "upper half");
+        end loop;
         -- the last valid entries still read, and an out of range read with i_en = 0 holds
         read_both(ua(W_ROM_BYTES - 1), ua(4 * (B_ROM_WORDS - 1)));
         chk_w(C_W_REF(W_ROM_BYTES - 1), "last weight");
@@ -186,6 +224,7 @@ begin
         wait until rising_edge(s_clk);
         wait for 1 ns;
         chk_w(C_W_REF(W_ROM_BYTES - 1), "hold out of range w");
+        chk_w9(ua(W_ROM_BYTES - 1), "hold out of range");
         chk_b(C_B_REF(B_ROM_WORDS - 1), "hold out of range b");
 
         -- rom_map.txt: first and last layer

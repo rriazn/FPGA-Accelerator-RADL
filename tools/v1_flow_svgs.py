@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+# author: Olimjon Mirzayusupov
+# generates docs/img/v1-round-trip.svg and docs/img/v1-circuit-flow.svg (SMIL-animated)
+# usage (from the repo root): python3 tools/v1_flow_svgs.py docs/img [--frame CLOCK]   --frame renders a still at that clock (for layout review)
+import sys
+
+SANS = "'Segoe UI', Helvetica, Arial, sans-serif"
+MONO = "ui-monospace, Menlo, Consolas, monospace"
+
+
+class Anim:
+    """Timeline in clock units: [0, n) is one loop, clk_s seconds per clock. frame=None emits SMIL."""
+
+    def __init__(self, n, clk_s, frame=None):
+        self.n, self.dur, self.frame = n, n * clk_s, frame
+
+    def kt(self, t):
+        return f"{t / self.n:.5f}".rstrip("0").rstrip(".") if t else "0"
+
+    def windows(self, wins):
+        """attribute text for opacity: visible inside any [a, b) window"""
+        def vis(t):
+            return any(a <= t < b for a, b in wins)
+        if self.frame is not None:
+            return f'opacity="{1 if vis(self.frame) else 0}"'
+        pts = sorted({0, *[a for a, _ in wins], *[b for _, b in wins if b < self.n]})
+        vals = [1 if vis(t) else 0 for t in pts]
+        anim = (f'<animate attributeName="opacity" calcMode="discrete" dur="{self.dur:g}s" repeatCount="indefinite" '
+                f'keyTimes="{";".join(self.kt(t) for t in pts)}" values="{";".join(map(str, vals))}"/>')
+        return f'opacity="{vals[0]}"', anim
+
+    def move(self, pts):
+        """pts: [(t, x, y)], piecewise linear; returns (transform attr, animate element)"""
+        pts = sorted(pts, key=lambda p: p[0])
+        if pts[0][0] > 0:
+            pts.insert(0, (0, pts[0][1], pts[0][2]))
+        if pts[-1][0] < self.n:
+            pts.append((self.n, pts[-1][1], pts[-1][2]))
+        if self.frame is not None:
+            f = self.frame
+            for (t0, x0, y0), (t1, x1, y1) in zip(pts, pts[1:]):
+                if t0 <= f <= t1:
+                    a = 0 if t1 == t0 else (f - t0) / (t1 - t0)
+                    return f'transform="translate({x0 + a * (x1 - x0):.1f},{y0 + a * (y1 - y0):.1f})"', ""
+        anim = (f'<animateTransform attributeName="transform" type="translate" dur="{self.dur:g}s" '
+                f'repeatCount="indefinite" keyTimes="{";".join(self.kt(t) for t, _, _ in pts)}" '
+                f'values="{";".join(f"{x:g},{y:g}" for _, x, y in pts)}"/>')
+        return f'transform="translate({pts[0][1]:g},{pts[0][2]:g})"', anim
+
+    def steps_x(self, xs):
+        """discrete x per clock: xs[k] during clock k+1, i.e. [k, k+1)"""
+        if self.frame is not None:
+            k = min(int(self.frame), len(xs) - 1)
+            return f'x="{xs[k]:g}"', ""
+        n = len(xs)
+        anim = (f'<animate attributeName="x" calcMode="discrete" dur="{self.dur:g}s" repeatCount="indefinite" '
+                f'keyTimes="{";".join(self.kt(k) for k in range(n))}" values="{";".join(f"{x:g}" for x in xs)}"/>')
+        return f'x="{xs[0]:g}"', anim
+
+
+def win_group(an, wins, body):
+    r = an.windows(wins)
+    if isinstance(r, tuple):
+        return f'<g {r[0]}>{r[1]}{body}</g>'
+    return f'<g {r}>{body}</g>'
+
+
+def text(x, y, s, size=12, weight="normal", anchor="middle", fill="#1f2937", font=SANS, extra=""):
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (f'<text x="{x}" y="{y}" font-family="{font}" font-size="{size}" font-weight="{weight}" '
+            f'text-anchor="{anchor}" fill="{fill}" {extra}>{s}</text>')
+
+
+def box(x, y, w, h, fill, stroke, rx=6, dash=None, sw=1.5):
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{d}/>'
+
+
+def arrow(x1, y1, x2, y2, color="#475569", dash=None, w=1.5, mid="ah"):
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    return (f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{color}" stroke-width="{w}"{d} '
+            f'marker-end="url(#{mid})"/>')
+
+
+def poly_arrow(pts, color="#475569", dash=None, w=1.5):
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    p = " ".join(f"{x},{y}" for x, y in pts)
+    return f'<polyline points="{p}" fill="none" stroke="{color}" stroke-width="{w}"{d} marker-end="url(#ah)"/>'
+
+
+def highlight(an, x, y, w, h, wins, color, rx=6):
+    return win_group(an, wins, f'<rect x="{x - 3}" y="{y - 3}" width="{w + 6}" height="{h + 6}" rx="{rx + 2}" '
+                               f'fill="{color}" fill-opacity="0.18" stroke="{color}" stroke-width="3"/>')
+
+
+def token(an, pts, wins, fill, label, r=10, fs=10):
+    tr, anim = an.move(pts)
+    body = (f'<g {tr}>{anim}<circle r="{r}" fill="{fill}" stroke="#ffffff" stroke-width="2"/>'
+            + text(0, 4, label, size=fs, weight="bold", fill="#ffffff") + "</g>")
+    return win_group(an, wins, body)
+
+
+def header(w, h, title, desc):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img">\n'
+            f'<!-- author: Olimjon Mirzayusupov; generated by tools/v1_flow_svgs.py, explained in docs/full-burst-plan.md -->\n'
+            f'<title>{title}</title><desc>{desc}</desc>\n'
+            '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
+            'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs>\n'
+            f'<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="10" fill="#ffffff" stroke="#d0d7de"/>\n')
+
+
+# ---------------------------------------------------------------- one read, clock by clock
+def round_trip(frame=None):
+    N = 26                               # 23 clocks + 3 clocks pause
+    an = Anim(N, 0.32, frame)
+    C_ENG, C_MST, C_BUS, C_PS = "#7c3aed", "#0284c7", "#64748b", "#d97706"
+    F_ENG, F_MST, F_BUS, F_PS = "#ede9fe", "#e0f2fe", "#f1f5f9", "#fef3c7"
+    o = [header(1100, 490, "One 1-beat read in v1",
+                "A read command travels from conv_engine_v1 through axi_master_rd and the PS to DDR and back: "
+                "23 clocks on the ZedBoard, 8 in simulation with an ideal memory.")]
+    o.append(text(20, 32, "One read in v1: 23 clocks on the ZedBoard, 8 in simulation", 18, "bold", "start"))
+    o.append(text(20, 53, "conv_engine_v1 sends a 1-beat read (len = 0), waits for that beat, then sends the next. "
+                          "Only one read is in flight. A beat is 8 B; the engine uses 1 B of it (x or w) or 4 B (bias).",
+                  12, anchor="start", fill="#475569"))
+    # circuit strip
+    o.append(box(20, 70, 170, 150, F_ENG, C_ENG))
+    o.append(text(105, 92, "conv_engine_v1", 13, "bold"))
+    o.append(text(105, 110, "read FSM", 12))
+    o.append(text(105, 140, "R_*_CMD", 11, font=MONO, fill="#5b21b6"))
+    o.append(text(105, 205, "R_*_RSP", 11, font=MONO, fill="#5b21b6"))
+    o.append(box(230, 70, 350, 150, F_MST, C_MST))
+    o.append(text(405, 90, "axi_master_rd", 13, "bold"))
+    for x, w, s in ((242, 90, "slot"), (342, 110, "burst size"), (462, 106, "AR skid")):
+        o.append(box(x, 100, w, 32, "#ffffff", "#7dd3fc", 4))
+        o.append(text(x + w / 2, 121, s, 12))
+    for x, w, s in ((242, 150, "stream FIFO"), (402, 166, "R capture")):
+        o.append(box(x, 165, w, 32, "#ffffff", "#7dd3fc", 4))
+        o.append(text(x + w / 2, 186, s, 12))
+    o.append(box(595, 70, 80, 150, F_BUS, C_BUS))
+    o.append(text(635, 90, "m_axi", 12, "bold", font=MONO))
+    o.append(box(690, 70, 390, 150, F_PS, C_PS))
+    o.append(text(885, 90, "PS side (block design, not our RTL)", 12, "bold"))
+    for x, w, a, b in ((702, 110, "SmartConnect", "AXI4 → AXI3"), (822, 100, "S_AXI_HP0", "64 bit"),
+                       (932, 136, "DDR controller", "DDR3")):
+        o.append(box(x, 100, w, 97, "#ffffff", "#fcd34d", 4))
+        o.append(text(x + w / 2, 143, a, 12))
+        o.append(text(x + w / 2, 160, b, 11, fill="#6b7280"))
+    for x1, x2 in ((190, 242), (332, 342), (452, 462), (568, 702), (812, 822), (922, 932)):
+        o.append(arrow(x1, 116, x2, 116))
+    for x1, x2 in ((702, 568), (402, 392), (242, 190), (822, 812), (932, 922)):
+        o.append(arrow(x1, 181, x2, 181))
+    o.append(text(635, 110, "AR", 11, "bold", font=MONO))
+    o.append(text(635, 175, "R", 11, "bold", font=MONO))
+    # highlights, clock k = [k-1, k)
+    hl = [((20, 70, 170, 150), [(0, 1), (22, 26)], C_ENG), ((242, 100, 90, 32), [(1, 2)], C_MST),
+          ((342, 100, 110, 32), [(2, 3)], C_MST), ((462, 100, 106, 32), [(3, 4)], C_MST),
+          ((595, 70, 80, 150), [(3, 4), (20, 21)], C_BUS), ((690, 70, 390, 150), [(4, 20)], C_PS),
+          ((402, 165, 166, 32), [(21, 22)], C_MST), ((242, 165, 150, 32), [(22, 23)], C_MST)]
+    for (x, y, w, h), wins, c in hl:
+        o.append(highlight(an, x, y, w, h, wins, c))
+    # the read: end-of-clock positions; inside the PS evenly over clocks 5..20 (split not measured)
+    ps = [(757, 116), (872, 116), (1056, 116), (1056, 181), (872, 181), (757, 181)]
+    seg = [abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(ps, ps[1:])]
+    tot, acc, ps_pts = sum(seg), 0, [(4, *ps[0])]
+    for s, p in zip(seg, ps[1:]):
+        acc += s
+        ps_pts.append((4 + 16 * acc / tot, *p))
+    pts = [(0, 150, 116), (1, 287, 116), (2, 397, 116), (3, 515, 116)] + ps_pts + \
+          [(21, 485, 181), (22, 317, 181), (23, 150, 181), (N - 0.001, 150, 181)]
+    o.append(token(an, pts, [(0, N)], "#2563eb", "rd"))
+    # timeline rows
+    x0, cw = 40, 44
+    gcol = {"engine": (F_ENG, C_ENG), "master": (F_MST, C_MST), "bus": (F_BUS, C_BUS), "ps": ("#fde68a", C_PS)}
+    board = ["engine", "master", "master", "bus"] + ["ps"] * 16 + ["bus", "master", "master"]
+    sim = ["engine", "master", "master", "bus", "ps", "bus", "master", "master"]
+    o.append(text(20, 260, "ZedBoard, 10 MHz: 23 clocks per read (CYCLES ÷ reads = 23.01, tiny_a and whole frame)",
+                  13, "bold", "start"))
+    for k, g in enumerate(board):
+        f, s = gcol[g]
+        o.append(box(x0 + k * cw, 270, cw - 2, 30, f, s, 3, sw=1))
+        o.append(text(x0 + k * cw + cw / 2 - 1, 290, str(k + 1), 11, fill="#334155"))
+    def brace(y, a, b, label, color="#334155"):
+        xa, xb = x0 + a * cw, x0 + (b + 1) * cw - 2
+        return (f'<path d="M{xa},{y} v6 H{xb} v-6" fill="none" stroke="#94a3b8"/>'
+                + text((xa + xb) / 2, y + 20, label, 11, fill=color))
+    for a, b, s in ((0, 0, "engine"), (1, 2, "master"), (3, 3, "AR"),
+                    (4, 19, "PS side: SmartConnect, S_AXI_HP0, DDR. 16 clocks, split not measured"),
+                    (20, 20, "R"), (21, 22, "master")):
+        o.append(brace(304, a, b, s))
+    o.append(text(20, 360, "GHDL, ideal memory (always ready, latency 0): 8 clocks per read (tb_conv_engine_axi waveform)",
+                  13, "bold", "start"))
+    for k, g in enumerate(sim):
+        f, s = gcol[g]
+        o.append(box(x0 + k * cw, 370, cw - 2, 30, f, s, 3, sw=1))
+        o.append(text(x0 + k * cw + cw / 2 - 1, 390, str(k + 1), 11, fill="#334155"))
+    o.append(box(x0 + 8 * cw, 370, 15 * cw - 2, 30, "#ffffff", "#d97706", 3, dash="5 4", sw=1))
+    o.append(text(x0 + 8 * cw + 15 * cw / 2, 390, "the board adds 15 clocks, all of them in the PS stage (clock 5)",
+                  11, fill="#92400e"))
+    for a, b, s in ((0, 0, "engine"), (1, 2, "master"), (3, 3, "AR"), (4, 4, "model"), (5, 5, "R"), (6, 7, "master")):
+        o.append(brace(404, a, b, s))
+    # cursors
+    cx, anim = an.steps_x([x0 + k * cw for k in range(23)])
+    o.append(win_group(an, [(0, 23)], f'<rect {cx} y="268" width="{cw + 2}" height="34" rx="4" fill="#111827" '
+                                      f'fill-opacity="0.10" stroke="#111827" stroke-width="2.5" transform="translate(-2,0)">'
+                                      f'{anim}</rect>'))
+    sim_cell = [0, 1, 2, 3] + [4] * 16 + [5, 6, 7]
+    cx, anim = an.steps_x([x0 + c * cw for c in sim_cell])
+    o.append(win_group(an, [(0, 23)], f'<rect {cx} y="368" width="{cw + 2}" height="34" rx="4" fill="#111827" '
+                                      f'fill-opacity="0.10" stroke="#111827" stroke-width="2.5" transform="translate(-2,0)">'
+                                      f'{anim}</rect>'))
+    o.append(text(20, 462, "Clock k ends at the edge where that stage hands the read on. Board: 8 + 15 = 23 clocks; "
+                           "the 15 come from CYCLES on the board, not from a probe, so their split inside the PS is unknown.",
+                  11, anchor="start", fill="#475569"))
+    o.append(text(20, 478, "The cursor in the lower row stays on stage 5 while the board spends its 16 clocks there.",
+                  11, anchor="start", fill="#475569"))
+    o.append("</svg>\n")
+    return "\n".join(o)
+
+
+# ---------------------------------------------------------------- whole circuit, one term
+def circuit(frame=None):
+    N = 53                                # 48 clocks of one term + 5 clocks pause
+    an = Anim(N, 0.2, frame)
+    C_ENG, C_MST, C_PS = "#7c3aed", "#0284c7", "#d97706"
+    BLUE, ORANGE, GREEN, GREY = "#2563eb", "#ea580c", "#16a34a", "#64748b"
+    o = [header(1200, 700, "v1 data flow, one term",
+                "The whole v1 circuit on the ZedBoard: for one MAC the engine reads x, then w, from DDR, one beat each, "
+                "23 clocks per read; the MAC runs in 1 of 48 clocks; results are written once per output element.")]
+    o.append(text(20, 32, "v1 on the ZedBoard: one term = one MAC = 48 clocks", 18, "bold", "start"))
+    o.append(text(20, 53, "A term with an x and a w read (most terms). Each read is a 23-clock round trip to DDR; "
+                          "the core waits with i_ce = 0 until both are back.", 12, anchor="start", fill="#475569"))
+    # PL frame
+    o.append(box(20, 70, 760, 470, "#fafafa", "#94a3b8", 8, dash="6 4"))
+    o.append(text(32, 90, "PL: conv_accel_top, one clock FCLK_CLK0 = 10 MHz", 12, "bold", "start", "#334155"))
+    o.append(box(580, 100, 185, 50, "#f1f5f9", "#64748b"))
+    o.append(text(672, 121, "axi_lite_regs", 12, "bold", font=MONO))
+    o.append(text(672, 139, "cfg, start, status, CYCLES", 10, fill="#475569"))
+    o.append(box(40, 165, 500, 365, "#faf5ff", C_ENG))
+    o.append(text(52, 184, "conv_engine_v1", 13, "bold", "start", font=MONO))
+    o.append(box(55, 195, 230, 265, "#ffffff", "#a78bfa"))
+    o.append(text(170, 213, "conv_core_v1", 12, "bold", font=MONO))
+    for y, h, a, b in ((222, 32, "layer_setup", "once per layer"), (260, 32, "loop_nest", "k, oy, ox, c, fy, fx"),
+                       (298, 40, "addr_gen", "x, w, b addresses")):
+        o.append(box(70, y, 200, h, "#f5f3ff", "#c4b5fd", 4))
+        o.append(text(170, y + 14, a, 11, "bold", font=MONO))
+        o.append(text(170, y + 27, b, 10, fill="#475569"))
+    o.append(box(70, 360, 200, 88, "#f5f3ff", "#c4b5fd", 4))
+    o.append(text(170, 380, "mac_int8", 12, "bold", font=MONO))
+    o.append(text(170, 398, "acc += x · w", 11))
+    o.append(box(305, 195, 220, 140, "#ffffff", C_ENG))
+    o.append(text(415, 214, "read FSM", 12, "bold"))
+    o.append(text(415, 231, "one command at a time, len = 0", 10, fill="#475569"))
+    o.append(box(305, 360, 220, 44, "#ffffff", "#a78bfa"))
+    o.append(text(415, 380, "result FIFO, 8 entries", 11, "bold"))
+    o.append(text(415, 395, "addr + int32 acc", 10, fill="#475569"))
+    o.append(box(305, 425, 220, 75, "#ffffff", C_ENG))
+    o.append(text(415, 445, "write FSM", 12, "bold"))
+    o.append(text(415, 462, "one write at a time,", 10, fill="#475569"))
+    o.append(text(415, 475, "waits for its B", 10, fill="#475569"))
+    o.append(box(565, 175, 200, 355, "#f0f9ff", C_MST))
+    o.append(text(665, 194, "axi_ddr_master", 12, "bold", font=MONO))
+    o.append(box(580, 205, 170, 105, "#ffffff", "#7dd3fc"))
+    o.append(text(665, 224, "axi_master_rd", 11, "bold", font=MONO))
+    o.append(text(665, 252, "slot, size, AR skid", 10, fill="#475569"))
+    o.append(text(665, 268, "R capture, FIFO", 10, fill="#475569"))
+    o.append(box(580, 420, 170, 90, "#ffffff", "#7dd3fc"))
+    o.append(text(665, 439, "axi_master_wr", 11, "bold", font=MONO))
+    o.append(text(665, 459, "W FIFO, AW and W skids", 10, fill="#475569"))
+    o.append(text(665, 498, "B", 10, fill="#475569"))
+    # SmartConnects and PS
+    o.append(box(795, 100, 90, 50, "#ffffff", "#94a3b8"))
+    o.append(text(840, 121, "SmartConnect", 10, "bold"))
+    o.append(text(840, 136, "AXI-Lite", 10, fill="#475569"))
+    o.append(box(795, 205, 90, 305, "#ffffff", "#94a3b8"))
+    o.append(text(840, 345, "SmartConnect", 10, "bold"))
+    o.append(text(840, 360, "AXI4 → AXI3", 10, fill="#475569"))
+    o.append(box(900, 70, 280, 470, "#fffbeb", C_PS, 8, dash="6 4"))
+    o.append(text(912, 90, "Zynq PS", 12, "bold", "start", "#92400e"))
+    o.append(box(915, 100, 250, 50, "#ffffff", "#fcd34d"))
+    o.append(text(1040, 121, "ARM Cortex-A9, driver", 11, "bold"))
+    o.append(text(1040, 137, "M_AXI_GP0", 10, fill="#475569", font=MONO))
+    o.append(box(915, 205, 70, 305, "#ffffff", "#fcd34d"))
+    o.append(text(950, 345, "S_AXI", 10, "bold", font=MONO))
+    o.append(text(950, 359, "HP0", 10, "bold", font=MONO))
+    o.append(text(950, 374, "64 bit", 10, fill="#475569"))
+    o.append(box(1000, 205, 165, 45, "#ffffff", "#fcd34d"))
+    o.append(text(1062, 232, "DDR controller", 11, "bold"))
+    o.append(box(1000, 265, 165, 245, "#fff7ed", "#fdba74"))
+    o.append(text(1082, 284, "DDR3", 12, "bold"))
+    regions = {"in": 295, "w": 335, "bias": 375, "out": 415}
+    for name, y in regions.items():
+        lab = {"in": "in: x, int8", "w": "w: int8", "bias": "bias: int32", "out": "out: int32 acc"}[name]
+        o.append(box(1010, y, 145, 32, "#ffffff", "#fdba74", 4))
+        o.append(text(1020, y + 20, lab, 11, anchor="start"))
+    # static wiring
+    o.append(arrow(915, 125, 885, 125, dash="4 3"))
+    o.append(arrow(795, 125, 765, 125, dash="4 3"))
+    o.append(poly_arrow([(580, 125), (170, 125), (170, 195)], dash="4 3"))
+    o.append(text(380, 117, "cfg, start (once per layer); the ARM polls status and CYCLES", 10, fill="#475569"))
+    o.append(arrow(270, 318, 305, 318))
+    o.append(text(287, 312, "addr", 9, fill="#475569"))
+    o.append(arrow(330, 335, 262, 360))
+    o.append(text(318, 352, "x, w, i_ce", 9, fill="#475569", anchor="start"))
+    o.append(arrow(270, 420, 305, 390))
+    o.append(arrow(415, 404, 415, 425))
+    o.append(arrow(525, 250, 580, 250))
+    o.append(text(552, 244, "cmd", 9, fill="#475569"))
+    o.append(arrow(580, 290, 525, 290))
+    o.append(text(552, 284, "rsp", 9, fill="#475569"))
+    o.append(arrow(525, 455, 580, 455))
+    o.append(text(552, 449, "cmd+data", 9, fill="#475569"))
+    o.append(arrow(580, 490, 525, 490))
+    o.append(text(552, 484, "done", 9, fill="#475569"))
+    for y, lab, right in ((250, "AR", True), (290, "R", False), (455, "AW, W", True), (490, "B", False)):
+        if right:
+            o.append(arrow(750, y, 795, y)); o.append(arrow(885, y, 915, y))
+        else:
+            o.append(arrow(795, y, 750, y)); o.append(arrow(915, y, 885, y))
+        o.append(text(772, y - 6, lab, 9, "bold", font=MONO, fill="#334155"))
+    o.append(arrow(985, 228, 1000, 228))
+    o.append(arrow(1082, 250, 1082, 265))
+    # highlights
+    o.append(highlight(an, 70, 360, 200, 88, [(46, 47)], "#dc2626", 4))
+    o.append(highlight(an, 70, 260, 200, 78, [(47, 48)], C_ENG, 4))
+    o.append(highlight(an, 1010, regions["in"], 145, 32, [(10, 14)], BLUE, 4))
+    o.append(highlight(an, 1010, regions["w"], 145, 32, [(33, 37)], ORANGE, 4))
+    o.append(highlight(an, 1010, regions["out"], 145, 32, [(10, 14)], GREEN, 4))
+    o.append(highlight(an, 305, 195, 220, 140, [(0, 1), (22, 24), (45, 47)], C_ENG, 4))
+    # i_ce indicator
+    o.append(win_group(an, [(0, 46), (47, N)], text(170, 430, "i_ce = 0: waiting", 11, "bold", fill="#b91c1c")))
+    o.append(win_group(an, [(46, 47)], text(170, 430, "i_ce = 1: one MAC", 11, "bold", fill="#15803d")))
+
+    def read_path(t0, region_y, extra):
+        ry = region_y + 16
+        return [(t0 + 0, 415, 268), (t0 + 1, 665, 250), (t0 + 3, 745, 250), (t0 + 4, 840, 250), (t0 + 5, 950, 250),
+                (t0 + 6, 992, 258), (t0 + 9, 1142, 258), (t0 + 11, 1138, ry), (t0 + 13, 1138, ry),
+                (t0 + 15, 1142, 258), (t0 + 16, 992, 258), (t0 + 17, 950, 290),
+                (t0 + 20, 840, 290), (t0 + 21, 745, 290), (t0 + 22, 665, 290), (t0 + 23, 470, 290)] + extra
+    o.append(token(an, read_path(0, regions["in"], []), [(0, 23)], BLUE, "x"))
+    o.append(token(an, read_path(23, regions["w"], []), [(23, 46)], ORANGE, "w"))
+    # data parked in the engine, then into the MAC at clock 47
+    o.append(token(an, [(0, 350, 300), (46, 350, 300), (47, 150, 412)], [(23, 47)], BLUE, "x", 9))
+    o.append(token(an, [(0, 385, 300), (46, 385, 300), (47, 190, 412)], [(46, 47)], ORANGE, "w", 9))
+    # one result write (once per output element), overlapping the reads
+    wr = [(0, 170, 412), (1, 415, 382), (2, 415, 455), (3, 665, 455), (6, 840, 455), (8, 950, 455),
+          (10, 1000, 472), (11, 1142, 472), (12, 1138, regions["out"] + 16), (14, 1138, regions["out"] + 16)]
+    o.append(token(an, wr, [(0, 14)], GREEN, "acc", 12, 9))
+    b = [(14, 1138, regions["out"] + 16), (15, 1142, 482), (16, 1000, 482), (18, 950, 490), (22, 840, 490), (24, 665, 490), (26, 470, 490)]
+    o.append(token(an, b, [(14, 27)], GREY, "B", 8))
+    # timeline
+    x0, cw = 40, 23
+    o.append(text(20, 572, "One term, clock by clock", 12, "bold", "start"))
+    o.append(f'<circle cx="215" cy="568" r="6" fill="{BLUE}"/>' + text(225, 572, "x read", 11, anchor="start"))
+    o.append(f'<circle cx="290" cy="568" r="6" fill="{ORANGE}"/>' + text(300, 572, "w read", 11, anchor="start"))
+    o.append(f'<circle cx="368" cy="568" r="6" fill="{GREEN}"/>'
+             + text(378, 572, "acc write and its B: once per output element (every C·FY·FX terms), "
+                              "runs while the reads go on", 11, anchor="start"))
+    for k in range(48):
+        f, s = (("#dbeafe", BLUE) if k < 23 else ("#ffedd5", ORANGE) if k < 46 else
+                ("#fecaca", "#dc2626") if k == 46 else ("#ede9fe", C_ENG))
+        o.append(box(x0 + k * cw, 582, cw - 2, 26, f, s, 3, sw=1))
+        if k in (0, 22, 23, 45, 46, 47):
+            o.append(text(x0 + k * cw + cw / 2 - 1, 600, str(k + 1), 9, fill="#334155"))
+    def brace(y, a, b, label):
+        xa, xb = x0 + a * cw, x0 + (b + 1) * cw - 2
+        return (f'<path d="M{xa},{y} v6 H{xb} v-6" fill="none" stroke="#94a3b8"/>'
+                + text((xa + xb) / 2, y + 19, label, 11))
+    o.append(brace(612, 0, 22, "x read: 23 clocks"))
+    o.append(brace(612, 23, 45, "w read: 23 clocks"))
+    o.append(text(x0 + 46 * cw + 10, 631, "MAC", 10, "bold", fill="#b91c1c"))
+    o.append(text(x0 + 47 * cw + 14, 645, "next term", 10, fill="#5b21b6"))
+    cx, anim = an.steps_x([x0 + k * cw for k in range(48)])
+    o.append(win_group(an, [(0, 48)], f'<rect {cx} y="579" width="{cw + 2}" height="32" rx="3" fill="#111827" '
+                                      f'fill-opacity="0.10" stroke="#111827" stroke-width="2.5" transform="translate(-2,0)">'
+                                      f'{anim}</rect>'))
+    o.append(text(20, 668, "Clock 47 (R_GO) is the only clock with i_ce = 1. A term that also reads the bias (first term of "
+                           "each output) takes 3 × 23 + 2 = 71 clocks; a term at padding (no x read) takes 23 + 2 = 25.",
+                  11, anchor="start", fill="#475569"))
+    o.append(text(20, 686, "Frame average: 1.96 reads per MAC → 1.96 × 23 + 2 = 47.2 clocks per MAC, "
+                           "which is what the board measured.", 11, anchor="start", fill="#475569"))
+    o.append("</svg>\n")
+    return "\n".join(o)
+
+
+if __name__ == "__main__":
+    out = sys.argv[1]
+    frame = float(sys.argv[sys.argv.index("--frame") + 1]) if "--frame" in sys.argv else None
+    sfx = "" if frame is None else f".f{frame:g}"
+    for name, fn in (("v1-round-trip", round_trip), ("v1-circuit-flow", circuit)):
+        with open(f"{out}/{name}{sfx}.svg", "w") as f:
+            f.write(fn(frame))

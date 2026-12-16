@@ -10,8 +10,11 @@
 # --golden also run the golden layer b3sc through the AXI integration testbench (slow, minutes)
 # --golden-xbuf also run all nine golden layers with the input buffer (G_XBUF) through the AXI integration testbench,
 # about one clock per MAC, about 25 minutes
-# --golden-win the same nine golden layers with v3 (G_WIN, task 4.2), about 5.3 M cycles, about 10 minutes
+# --golden-win the same nine golden layers with v3 (G_WIN, task 4.2), about 5.3 M cycles, about 10 minutes, then all nine one
+# after the other on one engine with a 32 KB buffer, so that four of them read their input from DDR
+# (about 7.1 M cycles, about 17 minutes)
 # both sets print the cycles per layer and their sum, one frame
+# the block design wrapper of the board (conv_accel_bd_zed or conv_accel_bd) is compiled and started for 0 ns
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
 # the GHDL mcode build cannot run this script as written (no ghdl -e executables, see .claude/handover.md section 7):
 # analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
@@ -21,8 +24,8 @@ set -u
 EXPORT=${EXPORT:-../build/export}
 BOARD=${1:-}
 case "$BOARD" in
-    zedboard) BOARD_ID=ZEDBOARD ;;
-    ultra96) BOARD_ID=ULTRA96 ;;
+    zedboard) BOARD_ID=ZEDBOARD; WRAPPER=conv_accel_bd_zed ;;
+    ultra96) BOARD_ID=ULTRA96; WRAPPER=conv_accel_bd ;;
     *) echo "usage: tests/run_axi_regression.sh <zedboard|ultra96> [workdir] [--quick] [--golden] [--golden-xbuf] [--golden-win]"; exit 2 ;;
 esac
 shift
@@ -63,7 +66,7 @@ SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      src/compute-engine/conv_engine_v1.vhd src/compute-engine/conv_engine_v2.vhd
      src/interface/axi_lite_regs.vhd src/interface/sync_fifo.vhd src/interface/axi_skid.vhd
      src/interface/axi_master_rd.vhd src/interface/axi_master_wr.vhd src/interface/axi_ddr_master.vhd
-     src/conv_accel_top.vhd
+     src/conv_accel_top.vhd src/$WRAPPER.vhd
      tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd
      tests/unit/tb_camus_pkg.vhd tests/unit/tb_axi_pkg.vhd
      tests/unit/compute-engine/tb_layer_setup.vhd tests/unit/compute-engine/tb_loop_nest.vhd tests/unit/compute-engine/tb_addr_gen.vhd
@@ -72,11 +75,11 @@ SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      tests/unit/interface/tb_axi_lite_regs.vhd tests/unit/interface/tb_sync_fifo.vhd tests/unit/interface/tb_axi_skid.vhd
      tests/unit/interface/tb_axi_mem_model.vhd tests/unit/interface/tb_axi_master_rd.vhd tests/unit/interface/tb_axi_master_wr.vhd
      tests/integration/tb_conv_core_v1.vhd tests/integration/tb_conv_core_v3.vhd tests/integration/tb_conv_engine_v1.vhd tests/integration/tb_conv_engine_axi.vhd
-     tests/integration/tb_conv_accel_top.vhd"
+     tests/integration/tb_conv_accel_top.vhd tests/integration/tb_layer_sequence.vhd"
 ghdl -a --std=08 --workdir="$W" $SRC > "$W/logs/analysis.log" 2>&1 || { echo "ANALYSIS FAILED, see $W/logs/analysis.log"; exit 1; }
 
 TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_input_buf tb_pe_lane tb_window_gen tb_axi_lite_regs tb_sync_fifo tb_axi_skid
-     tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_core_v3 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top"
+     tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_core_v3 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top tb_layer_sequence $WRAPPER"
 for t in $TBS; do
     (cd "$W" && ghdl -e --std=08 --workdir="$W" "$t") > "$W/logs/elab_$t.log" 2>&1 || { echo "ELABORATION FAILED: $t"; exit 1; }
 done
@@ -89,7 +92,7 @@ run() {
     LOG=$log
     # the weight ROM init needs a 600 kB stack object, more than the 128 kB default of the GHDL LLVM build
     local extra=(--max-stack-alloc=0)
-    case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_core_v3|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top) extra+=("-gG_EXPORT=$EXPORT") ;; esac
+    case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_core_v3|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top|tb_layer_sequence) extra+=("-gG_EXPORT=$EXPORT") ;; esac
     N=$((N + 1))
     if timeout 3600 "$W/$t" "$@" "${extra[@]}" > "$log" 2>&1 && grep -qE "\(report note\): PASS$" "$log"; then
         printf "PASS  %-20s %s\n" "$t" "$*"
@@ -111,6 +114,15 @@ golden_frame() {
     echo "CYCLES $name:$list frame $sum"
 }
 
+# the block design wrapper: 0 ns from the folder with the ROM images, which it opens by name; the asserts on its generics run there
+N=$((N + 1))
+if (cd "$EXPORT" && "$W/$WRAPPER" --max-stack-alloc=0 --stop-time=0ns) > "$W/logs/$WRAPPER.log" 2>&1; then
+    printf "PASS  %-20s %s\n" "$WRAPPER" "0 ns"
+else
+    printf "FAIL  %-20s %s   (log: %s)\n" "$WRAPPER" "0 ns" "$W/logs/$WRAPPER.log"
+    FAILS=$((FAILS + 1))
+fi
+
 # existing testbenches that use camus_pkg
 for t in tb_camus_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_axi_lite_regs tb_conv_core_v1; do run $t; done
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_LAYER=$l; done
@@ -122,6 +134,7 @@ run tb_weight_rom
 run tb_axi_lite_regs -gG_VERSION=2
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=$l; done
 for e in 1 2 3; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
+run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_d -gG_ROM_ERR=4
 
 # input buffer (task 4.1 option A, docs/plans/input-buffers.md): the RAM, then conv_engine_v2 with G_XBUF
 for s in $SEEDS; do
@@ -165,7 +178,12 @@ V3="-gG_ENGINE=2 -gG_XBUF=true -gG_WIN=true"
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e tiny_f tiny_g tiny_h; do run tb_conv_engine_v1 $V3 -gG_LAYER=$l; done
 run tb_conv_engine_v1 $V3 -gG_IN_OFF=3 -gG_LAYER=tiny_a
 run tb_conv_engine_v1 $V3 -gG_IN_OFF=16 -gG_LAYER=tiny_b
+# 8 bytes are a beat on the ZedBoard, but half a 128-bit word; the Ultra96 must refuse them
+run tb_conv_engine_v1 $V3 -gG_IN_OFF=8 -gG_LAYER=tiny_b
+run tb_conv_engine_v1 $V3 -gG_IN_OFF=8 -gG_XBUF_BYTES=16 -gG_LAYER=tiny_b
 for e in 1 2 3; do run tb_conv_engine_v1 $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done
+# W_BASE 0xFFFFFFFF, as accel_probe writes it: the last weight of the term must not wrap to a valid offset
+run tb_conv_engine_v1 $V3 -gG_LAYER=tiny_d -gG_ROM_ERR=4
 for e in 1 100; do run tb_conv_engine_v1 $V3 -gG_LAYER=tiny_e -gG_ERR_WR=$e; done
 # a layer too big for the buffer reads its words from DDR, also with an error on a read
 for l in tiny_a tiny_b tiny_e; do run tb_conv_engine_v1 $V3 -gG_XBUF_BYTES=16 -gG_LAYER=$l; done
@@ -232,6 +250,16 @@ run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
 if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi
 if [ $GOLDEN_WIN -eq 1 ]; then golden_frame v3 $V3; fi
 
+# different layers one after the other on one engine: v2, 4.1 and v3, then with a buffer that only some of them fit
+run tb_layer_sequence
+run tb_layer_sequence -gG_XBUF=true
+run tb_layer_sequence -gG_XBUF=true -gG_XBUF_BYTES=128
+for s in $SEEDS; do
+    run tb_layer_sequence -gG_XBUF=true -gG_WIN=true -gG_SEED=$s
+    run tb_layer_sequence -gG_XBUF=true -gG_WIN=true -gG_XBUF_BYTES=128 -gG_SEED=$s
+done
+if [ $GOLDEN_WIN -eq 1 ]; then run tb_layer_sequence -gG_GOLDEN=true -gG_XBUF=true -gG_WIN=true -gG_XBUF_BYTES=32768; fi
+
 # top level (task 2.3): the same layers driven through the AXI-Lite registers of conv_accel_top
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_accel_top -gG_LAYER=$l; done
 run tb_conv_accel_top -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
@@ -262,6 +290,7 @@ for l in tiny_a tiny_b tiny_c tiny_d tiny_e tiny_f tiny_g tiny_h; do run tb_conv
 run tb_conv_accel_top $V3 -gG_LAYER=tiny_e -gG_WR_LAT_MAX=20 -gG_FIFO=4
 for e in 1 2; do run tb_conv_accel_top $V3 -gG_LAYER=tiny_b -gG_ERR=$e; done
 run tb_conv_accel_top $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=3
+run tb_conv_accel_top $V3 -gG_LAYER=tiny_d -gG_ROM_ERR=4
 run tb_conv_accel_top $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_RD_LAT_MAX=60
 run tb_conv_accel_top $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
 if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi

@@ -161,7 +161,7 @@ architecture rtl of conv_engine_v2 is
     signal s_win_rd_valid : std_logic := '0';
     signal s_win_addr : unsigned(AXI_ADDR_W-1 downto 0) := (others => '0');
     signal s_bad : std_logic; -- the core cannot run the latched layer
-    signal s_w_top : unsigned(AXI_ADDR_W-1 downto 0); -- highest weight address of a term
+    signal s_w_top : unsigned(AXI_ADDR_W downto 0); -- highest weight address of a term, one bit more so that it cannot wrap
 
     -- result fifo and write side
     signal s_f_addr : addr_fifo_t;
@@ -303,7 +303,7 @@ begin
     s_x_core <= s_buf_x when s_use_buf = '1' else s_x_data;
 
     -- with G_WIN a term uses fy * fx weights from s_w_addr on
-    s_w_top <= s_w_addr + (s_cfg_q.fy * s_cfg_q.fx - 1) when G_WIN else s_w_addr;
+    s_w_top <= resize(s_w_addr, AXI_ADDR_W + 1) + (s_cfg_q.fy * s_cfg_q.fx - 1) when G_WIN else resize(s_w_addr, AXI_ADDR_W + 1);
 
     -- Up to 2 results are in flight (one strobe now, one from this ce), so 3 free places are kept in reserve
     s_fifo_ok <= '1' when s_f_cnt <= G_FIFO_DEPTH - 3 else '0';

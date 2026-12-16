@@ -196,7 +196,7 @@ literally require flip-flops. Our own rule R2 does, for the `m_axi_*` valid and 
 | **skid buffer** | **none** | **1** | **2** |
 | `sync_fifo`, depth N >= 2 | none | 1 | N |
 
-**States** (diagram: [plan, `axi_skid` FSM](../.gateflow/plans/axi-ddr-master.md#L518))
+**States** ([axi_skid.vhd:8](../vhdl/src/interface/axi_skid.vhd#L8))
 
 | State | `o_ready` | `o_valid` | Holds |
 |---|---|---|---|
@@ -295,7 +295,7 @@ i_wr_data  -->|              |--> o_rd_data
 
 **Latency: 1 clock here, not 2.** A word written into an empty FIFO is readable in the next clock, because it is bypassed
 straight into the output register ([L78-L80](../vhdl/src/interface/sync_fifo.vhd#L78-L80), contract:
-[plan](../.gateflow/plans/axi-ddr-master.md#L231)). 2 clocks is usual for a FIFO **without** a bypass: one edge writes the
+[sync_fifo.vhd:4](../vhdl/src/interface/sync_fifo.vhd#L4)). 2 clocks is usual for a FIFO **without** a bypass: one edge writes the
 memory, the next edge moves the word from memory to the output register. It does not come from storing a variable amount of
 data. That adds waiting time on top: a word behind `k` others also waits until those `k` are read.
 
@@ -351,7 +351,7 @@ input-buffer fill; `tb_conv_engine_axi` keeps the default 64):
 
 **What it is not:** a clock-domain crossing (one clock, one synchronous reset). In reset both handshake outputs are 0 and the
 FIFO is emptied; the data itself is not cleared. Meant for depths up to about 64; deeper ones should use BRAM
-([plan](../.gateflow/plans/axi-ddr-master.md#L230)). Tested by
+([sync_fifo.vhd:10](../vhdl/src/interface/sync_fifo.vhd#L10)). Tested by
 [tb_sync_fifo.vhd](../vhdl/tests/unit/interface/tb_sync_fifo.vhd#L2).
 
 ## Write master only
@@ -505,7 +505,7 @@ This design in these terms:
 
 | Term | Meaning |
 |---|---|
-| **Layer** | One convolution of the network, with its BN folded in: the unit the accelerator runs. One layer = one run: the ARM writes the layer registers, sets start and polls done ([axi-interfaces.md section 4](plans/axi-interfaces.md#L44)). ResNet-8 has 9 per frame: `stem`, `b1c1`, `b1c2`, `b2c1`, `b2c2`, `b2sc`, `b3c1`, `b3c2`, `b3sc` ([resnet8-diagram.md:66](resnet8-diagram.md#L66)). Each has its own line in `layers.txt` and its own `<name>_w.mem` and `<name>_b.mem`. **Not layers in this sense:** BN (folded offline), `b1skip` (only requant constants for the identity shortcut), global pool and `fc` (always on the ARM). Requant, ReLU and the residual add run on the ARM between layers until [step 4.6](plans/vhdl-accelerator-tasks.md#L98). From then on they are part of the conv layer's write-back, so a layer still has one start but also writes int8 instead of int32. "Per layer" in the plans (register writes, `CYCLES`, cache flush and invalidate, `S_w`, cycle estimate) means per such run. |
+| **Layer** | One convolution of the network, with its BN folded in: the unit the accelerator runs. One layer = one run: the ARM writes the layer registers, sets start and polls done ([axi-interfaces.md section 4](plans/axi-interfaces.md#L44)). ResNet-8 has 9 per frame: `stem`, `b1c1`, `b1c2`, `b2c1`, `b2c2`, `b2sc`, `b3c1`, `b3c2`, `b3sc` ([resnet8-diagram.md:65](resnet8-diagram.md#L65)). Each has its own line in `layers.txt` and its own `<name>_w.mem` and `<name>_b.mem`. **Not layers in this sense:** BN (folded offline), `b1skip` (only requant constants for the identity shortcut), global pool and `fc` (always on the ARM). Requant, ReLU and the residual add run on the ARM between layers until [step 4.6](plans/vhdl-accelerator-tasks.md#L98). From then on they are part of the conv layer's write-back, so a layer still has one start but also writes int8 instead of int32. "Per layer" in the plans (register writes, `CYCLES`, cache flush and invalidate, `S_w`, cycle estimate) means per such run. |
 | **BN folding** | BatchNorm after a conv is, at inference, a fixed per-channel scale `s = gamma / sqrt(var + eps)` and offset. It is merged into the conv offline: `w' = w * s`, `b' = beta - mean * s` (`fold()`, [quantize.py:22](../python/quantize.py#L22)). The hardware only sees a conv with bias; there is no BN unit. |
 | **Scale** | The real value one int8 step stands for: real = q x S. Every tensor has its own scale, chosen offline so its largest value maps to 127: weights `S_w = max|w| / 127` per layer ([quantize.py:66](../python/quantize.py#L66)), activations from calibration ([quantize.py:116](../python/quantize.py#L116)), the input frame `1/127` ([L117](../python/quantize.py#L117)), bias `S_in x S_w` so it adds straight into the accumulator ([L67](../python/quantize.py#L67)). Integers of different scales cannot be added or passed on directly. The hardware never sees a scale, only the ratios as m0 / shift. |
 | **Calibration** | Running the float model on 256 training frames (`N_CALIB`) and recording the largest \|value\| of every activation tensor (`PCT` = 100, i.e. the maximum), which sets that tensor's scale ([quantize.py:113-L116](../python/quantize.py#L113-L116)). Done once, offline, after training (post-training quantization). |
@@ -532,8 +532,8 @@ This design in these terms:
 | Term | Meaning |
 |---|---|
 | **TD-1** | Marker on `G_MAX_OUTST` and `G_FIFO_BEATS`, read as "tunable". Not defined in the VHDL; confirm in the plan. |
-| **A7, A11, A12** | Check IDs for run-time asserts (A11: `i_wlast` placement; A12: B and R response checks). Definitions are in `.gateflow/plans/axi-ddr-master.md`. |
-| **F4, F5, F6** | Sections of that plan: FIFO contract, read master, write master. |
+| **A7, A11, A12** | Check IDs of run-time asserts in the AXI masters. A7: no write into a full FIFO. A11: the requester's `i_wlast` agrees with the command length ([axi_master_wr.vhd:371](../vhdl/src/interface/axi_master_wr.vhd#L371), simulation only). A12: a final-burst tag is there at every RLAST and every B, RID and BID are valid, no EXOKAY ([axi_master_rd.vhd:309](../vhdl/src/interface/axi_master_rd.vhd#L309)). |
+| **F4, F5, F6** | Sections of the implementation plan of the AXI masters: FIFO contract, read master, write master. That plan is a local file, not in the repository. |
 | **Options A, B, C (4.1 input side)** | A (chosen, I4): whole input map in BRAM. B: line buffer with the loop order oy → k → ox → c → fy → fx. C: line buffer with the loop order unchanged ([input-buffers.md:82](plans/input-buffers.md#L82), [L115](plans/input-buffers.md#L115), [L144](plans/input-buffers.md#L144)). |
 | **I1 to I7** | Decisions of the input-buffer plan: I4 option A, I5 256 KB cache, I6 DDR fallback, I7 write bursts built together with 4.3 (4.2 brings 8 single-beat writes in flight, U9), all 2026-12-14 ([input-buffers.md:353](plans/input-buffers.md#L353)). |
 | **U1 to U13** | Decisions of the 4.2 plan, 2026-12-14 to 2026-12-16 ([window-unroll.md:140](plans/window-unroll.md#L140)). U1: FY·FX > 9 ends with STATUS.error. U2: a layer over 256 KB reads tap words from DDR, a misaligned `in_base` is an error. U3: 9-byte weight read. U4: Olim owns 4.2. U5: `G_WIN` on `conv_engine_v2`, one core per build. U6: 128-bit `input_buf` words, one beat packer. U7: no separate stem path. U8: VERSION stays 2. U9: 8 writes in flight in every build. U10: `window_gen` has its own iterator and a lockstep assert. U11: `in_lanes` other than 1 and 16 is an error. U12: registers at the DSP inputs, after the products and after the tree. U13: an empty layer is an error in every version. U is used because W1 to W4 are already the weight plan's codes ([weights-in-bram.md:15](plans/weights-in-bram.md#L15)). |

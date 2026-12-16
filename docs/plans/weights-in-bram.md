@@ -221,7 +221,7 @@ Differences to Task 3: for v2 the weight region of `axi_mem_model` is not loaded
 
 - [ ] **Step 4: Extend `run_axi_regression.sh`**
 
-Analyse `../build/export/quant_pkg.vhd`, `rom_image_pkg`, `weight_rom`, `conv_engine_v2`; stop with a clear message if `../build/export/w_rom.mem` is missing. Add `tb_weight_rom`, `tb_axi_lite_regs -gG_VERSION=2`, and repeat the `tb_conv_engine_v1`, AXI-P5 and top level blocks with `-gG_ENGINE=2` (including the three `G_ROM_ERR` runs; `--golden` adds `b3sc` for v2 too). Note in the header that GHDL mcode cannot run the script as written (handover section 7); run the same list with `ghdl -r`.
+Analyse `../build/export/quant_pkg.vhd`, `rom_image_pkg`, `weight_rom`, `conv_engine_v2`; stop with a clear message if `../build/export/w_rom.mem` is missing. Add `tb_weight_rom`, `tb_axi_lite_regs -gG_VERSION=2`, and repeat the `tb_conv_engine_v1`, AXI-P5 and top level blocks with `-gG_ENGINE=2` (including the three `G_ROM_ERR` runs; `--golden` adds `b3sc` for v2 too). Note in the header that GHDL mcode cannot run the script as written; run the same list with `ghdl -r`.
 
 - [ ] **Step 5: Run the full list for the ZedBoard**
 

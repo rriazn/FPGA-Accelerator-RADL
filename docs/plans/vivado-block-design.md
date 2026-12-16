@@ -4,7 +4,7 @@ Status: a checklist to follow by hand, written 2026-11-10 and revised 2026-11-18
 
 | | **ZedBoard** (first target) | Ultra96 (later) |
 |---|---|---|
-| `BOARD` in `camus_pkg.vhd` | `ZEDBOARD` (the file has `ULTRA96` today, change it) | `ULTRA96` |
+| `BOARD` in `camus_pkg.vhd` | `ZEDBOARD` (the repo has `ULTRA96` since 2026-12-22, change it) | `ULTRA96` (the repo value) |
 | Wrapper file (top of the block design) | `conv_accel_bd_zed.vhd` (64 bit) | `conv_accel_bd.vhd` (128 bit) |
 | Vivado part | `xc7z020clg484-1` *(check)* | `xczu3eg-sbva484-1-e` *(check)* |
 | PS IP | ZYNQ7 Processing System | Zynq UltraScale+ MPSoC |
@@ -30,7 +30,7 @@ Picture (ZedBoard names):
 
 ## 0. Before Vivado
 
-- [ ] **Set the board in the RTL:** in `vhdl/src/camus_pkg.vhd` change `constant BOARD : board_t := ULTRA96;` to `ZEDBOARD` (64-bit data port, AXI3 burst limit 16). The comment in that file says the default is only switched once it is agreed, so tell the team. If it does not match the wrapper, the wrapper fails to compile ("actual constraints don't match formal ones"), so it cannot go unnoticed.
+- [ ] **Check the board in the RTL:** `vhdl/src/camus_pkg.vhd` must have `constant BOARD : board_t := ZEDBOARD;` (64-bit data port, AXI3 burst limit 16). The default was `ZEDBOARD` from 2026-11-18 and is `ULTRA96` again since 2026-12-22 (`ea71074`, the Ultra96 board run), so change it for the ZedBoard. If it does not match the wrapper, the wrapper fails to compile ("actual constraints don't match formal ones"), so it cannot go unnoticed.
 - [ ] Re-run the simulation for that setting: `vhdl/tests/run_axi_regression.sh zedboard` (needs the GHDL LLVM/GCC backend), or run `tb_conv_accel_top` by hand as in its header. The top level has been simulated at 64 bit on the tiny layers and at 128 bit on tiny and golden layers.
 - [ ] `ghdl --synth --std=08 conv_accel_bd_zed` runs through with `BOARD := ZEDBOARD`. This is no proof that Vivado accepts the code, only a first filter.
 

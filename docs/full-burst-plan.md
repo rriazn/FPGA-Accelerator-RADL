@@ -21,7 +21,7 @@ Sources:
 | Check, `tiny_a` | 251,460 predicted against 251,608 measured (−0.06 %) |
 | MAC busy | 1 clock in 48 (2 %) |
 
-Why the reads are serial: [`conv_engine_v1`](../vhdl/src/compute-engine/conv_engine_v1.vhd) asks for one beat per read (`len = 0`, [L151](../vhdl/src/compute-engine/conv_engine_v1.vhd#L151)) and keeps one read in flight, so every read is a full **round trip** (command → AR → DDR → R → response) before the next one starts. It holds the core with `i_ce = 0` ([L144](../vhdl/src/compute-engine/conv_engine_v1.vhd#L144)) until every round trip of the term is back. Nothing overlaps: a typical term (x + w) is **two serial round trips per MAC** ([section 3](#L43)), one round trip is [section 4](#L92).
+Why the reads are serial: [`conv_engine_v1`](../vhdl/src/compute-engine/conv_engine_v1.vhd) asks for one beat per read (`len = 0`, [L155](../vhdl/src/compute-engine/conv_engine_v1.vhd#L155)) and keeps one read in flight, so every read is a full **round trip** (command → AR → DDR → R → response) before the next one starts. It holds the core with `i_ce = 0` ([L148](../vhdl/src/compute-engine/conv_engine_v1.vhd#L148)) until every round trip of the term is back. Nothing overlaps: a typical term (x + w) is **two serial round trips per MAC** ([section 3](#L43)), one round trip is [section 4](#L92).
 
 ### 2. The whole circuit
 
@@ -42,7 +42,7 @@ The block design is the one from [v1-bringup-2026-11-18.md:83](v1-bringup-2026-1
 
 ### 3. One term: two serial round trips
 
-The read FSM ([conv_engine_v1.vhd:188-249](../vhdl/src/compute-engine/conv_engine_v1.vhd#L188-L249)):
+The read FSM ([conv_engine_v1.vhd:192-253](../vhdl/src/compute-engine/conv_engine_v1.vhd#L192-L253)):
 
 ```mermaid
 stateDiagram-v2
@@ -97,7 +97,7 @@ sequenceDiagram
 
 | Clock | Stage | Signal | Code |
 |---|---|---|---|
-| 1 | engine: command handshake | `o_rd_cmd_valid` = `i_rd_cmd_ready` = 1 | [conv_engine_v1.vhd:147](../vhdl/src/compute-engine/conv_engine_v1.vhd#L147) |
+| 1 | engine: command handshake | `o_rd_cmd_valid` = `i_rd_cmd_ready` = 1 | [conv_engine_v1.vhd:151](../vhdl/src/compute-engine/conv_engine_v1.vhd#L151) |
 | 2 | master: slot loaded | `s_slot_v` = 1 | [axi_master_rd.vhd:277-291](../vhdl/src/interface/axi_master_rd.vhd#L277-L291) |
 | 3 | master: burst size registered, AR into the skid | `s_n_ok` = `s_issue` = 1 | [:293](../vhdl/src/interface/axi_master_rd.vhd#L293), [:171](../vhdl/src/interface/axi_master_rd.vhd#L171) |
 | 4 | AR handshake | `m_axi_arvalid` = `m_axi_arready` = 1 | [:141](../vhdl/src/interface/axi_master_rd.vhd#L141) (`u_ar`) |
@@ -162,13 +162,13 @@ The board measured 176.5 s of wall time per frame; about 0.12 s of that is the A
 
 | Clock | Event | Code |
 |---|---|---|
-| 1 | `o_out_we`: the result goes into the result FIFO | [conv_engine_v1.vhd:286](../vhdl/src/compute-engine/conv_engine_v1.vhd#L286) |
-| 2 | the write FSM pops it (`W_IDLE`) | [:257](../vhdl/src/compute-engine/conv_engine_v1.vhd#L257) |
-| 3 | command and data handshakes with `axi_master_wr` (`W_SEND`) | [:266](../vhdl/src/compute-engine/conv_engine_v1.vhd#L266) |
+| 1 | `o_out_we`: the result goes into the result FIFO | [conv_engine_v1.vhd:290](../vhdl/src/compute-engine/conv_engine_v1.vhd#L290) |
+| 2 | the write FSM pops it (`W_IDLE`) | [:261](../vhdl/src/compute-engine/conv_engine_v1.vhd#L261) |
+| 3 | command and data handshakes with `axi_master_wr` (`W_SEND`) | [:270](../vhdl/src/compute-engine/conv_engine_v1.vhd#L270) |
 | 6 | AW handshake; the master issues AW only once the burst's beats are in its W FIFO | [axi_master_wr.vhd:8](../vhdl/src/interface/axi_master_wr.vhd#L8) |
 | 8 | W handshake: 1 beat, 4 of 8 strobes | |
 | 10 | B handshake | |
-| 12 | `o_wr_done`, the write FSM is back in `W_IDLE` (`W_RSP`) | [:276](../vhdl/src/compute-engine/conv_engine_v1.vhd#L276) |
+| 12 | `o_wr_done`, the write FSM is back in `W_IDLE` (`W_RSP`) | [:280](../vhdl/src/compute-engine/conv_engine_v1.vhd#L280) |
 
 **On the board:** not measured. With the same 15 PS clocks it would be about 27.
 
@@ -216,7 +216,7 @@ ghdl -a --std=08 --workdir=$W ../build/export/quant_pkg.vhd src/camus_pkg.vhd te
 
 ## End result
 
-Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** The writes overlap since 2026-12-15 ([task 6 of 4.2](plans/window-unroll.md#L181)): the stem takes 453,181 cycles instead of 651,225 (ZedBoard). The golden layer table below is from after that, the board estimate in section 4 still assumes one write in flight. Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
+Status 2026-12-14: **built and passing in simulation; not synthesized, not run on a board.** The writes overlap since 2026-12-15 ([task 6 of 4.2](plans/window-unroll.md#L183)): the stem takes 453,181 cycles instead of 651,225 (ZedBoard). The golden layer table below is from after that, the board estimate in section 4 still assumes one write in flight. Design and decisions: [input-buffers.md](plans/input-buffers.md) (option A, decisions I1 to I7).
 
 ### 1. What was built
 

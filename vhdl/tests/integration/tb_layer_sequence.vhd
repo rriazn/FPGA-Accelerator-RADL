@@ -5,7 +5,9 @@
 -- G_GOLDEN = false: the small layers of tb_conv_engine_axi, in an order that changes kernel, lanes, stride and buffer use
 -- G_GOLDEN = true: the nine golden layers of frame G_FRAME against <layer>_acc.mem, small layers in between, the stem at both ends
 -- with G_WIN (v3) some steps must be refused: 5x5 kernel (tiny_f), 4 input lanes (tiny_g), input base not beat aligned; v2 and
--- 4.1 run the same steps; a small G_XBUF_BYTES makes layers from DDR and layers from the buffer follow each other
+-- 4.1 run them; every version must refuse a size of 0 and a kernel larger than the padded input (zero_c to flat_x, only with
+-- G_GOLDEN = false), one_px has a kernel exactly as large and must run
+-- a small G_XBUF_BYTES makes layers from DDR and layers from the buffer follow each other
 -- checks per layer: o_error only for a refused layer, which must also leave the bus alone; every result word, nothing else
 -- written; one write per result; the input beats are those of the buffer fill exactly when the layer fits the buffer
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e): file list as in tb_conv_engine_axi, then
@@ -76,6 +78,13 @@ architecture sim of tb_layer_sequence is
         elsif name = "tiny_f" then return (2, 3, 7, 7, 5, 5, 1, 2, 16, 16, false, 20000, 4 * 10);
         elsif name = "tiny_g" then return (2, 6, 5, 5, 3, 3, 1, 1, 4, 16, false, 30001, 4 * 20);
         elsif name = "tiny_h" then return (2, 1, 4, 5, 3, 3, 1, 1, 1, 16, false, 35003, 4 * 40);
+        elsif name = "zero_c" then return (2, 0, 4, 4, 3, 3, 1, 1, 1, 16, false, 0, 0);
+        elsif name = "zero_k" then return (0, 2, 4, 4, 3, 3, 1, 1, 1, 16, false, 0, 0);
+        elsif name = "zero_h" then return (2, 1, 0, 4, 3, 3, 1, 2, 1, 16, false, 0, 0);
+        elsif name = "zero_w" then return (2, 1, 4, 0, 3, 3, 1, 2, 1, 16, false, 0, 0);
+        elsif name = "flat_y" then return (2, 1, 1, 5, 3, 3, 1, 0, 1, 16, false, 0, 0);
+        elsif name = "flat_x" then return (2, 1, 5, 1, 3, 3, 1, 0, 1, 16, false, 0, 0);
+        elsif name = "one_px" then return (2, 1, 1, 1, 3, 3, 1, 1, 1, 16, false, 50001, 4 * 50);
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, 0, 0);
@@ -90,7 +99,9 @@ architecture sim of tb_layer_sequence is
     function steps return step_vec is
         constant C_SMALL : step_vec := (
             ("tiny_b", 0), ("tiny_f", 0), ("tiny_a", 0), ("tiny_c", 0), ("tiny_d", 0), ("tiny_g", 0), ("tiny_h", 0),
-            ("tiny_b", 3), ("tiny_e", 0), ("tiny_b", 8), ("tiny_a", 8), ("tiny_c", 0), ("tiny_e", 0), ("tiny_b", 0));
+            ("tiny_b", 3), ("tiny_e", 0), ("tiny_b", 8), ("tiny_a", 8), ("tiny_c", 0), ("tiny_e", 0), ("tiny_b", 0),
+            ("zero_c", 0), ("tiny_a", 0), ("zero_k", 0), ("zero_h", 0), ("one_px", 0), ("zero_w", 0), ("tiny_b", 0), ("flat_y", 0),
+            ("flat_x", 0), ("tiny_d", 0));
         constant C_GOLDEN : step_vec := (
             ("stem  ", 0), ("tiny_f", 0), ("b1c1  ", 0), ("b2sc  ", 0), ("tiny_b", 3), ("b1c2  ", 0), ("b2c1  ", 0),
             ("tiny_g", 0), ("b2c2  ", 0), ("b3sc  ", 0), ("b3c1  ", 0), ("tiny_c", 0), ("b3c2  ", 0), ("stem  ", 0));
@@ -242,7 +253,7 @@ begin
         variable v_sh : shape_t;
         variable v_name : string(1 to 6);
         variable v_oh, v_ow, v_outs, v_words, v_bytes, v_w, v_b : natural;
-        variable v_aligned, v_bad, v_buf : boolean;
+        variable v_empty, v_aligned, v_bad, v_buf : boolean;
         variable v_ar0, v_aw0, v_r0, v_beats, v_fill, v_clocks : natural;
         variable v_word : std_logic_vector(31 downto 0);
 
@@ -320,15 +331,21 @@ begin
         for n in C_STEPS'range loop
             v_name := C_STEPS(n).name;
             v_sh := get_shape(v_name);
-            v_oh := out_dim(v_sh.h, v_sh.fy, v_sh.stride, v_sh.pad);
-            v_ow := out_dim(v_sh.w, v_sh.fx, v_sh.stride, v_sh.pad);
+            v_empty := v_sh.c = 0 or v_sh.k = 0 or v_sh.h = 0 or v_sh.w = 0
+                or v_sh.h + 2 * v_sh.pad < v_sh.fy or v_sh.w + 2 * v_sh.pad < v_sh.fx;
+            v_oh := 0;
+            v_ow := 0;
+            if not v_empty then
+                v_oh := out_dim(v_sh.h, v_sh.fy, v_sh.stride, v_sh.pad);
+                v_ow := out_dim(v_sh.w, v_sh.fx, v_sh.stride, v_sh.pad);
+            end if;
             v_outs := v_sh.k * v_oh * v_ow;
             v_words := (v_sh.k + v_sh.outl - 1) / v_sh.outl * v_oh * v_ow * v_sh.outl;
             v_bytes := (v_sh.c + v_sh.inl - 1) / v_sh.inl * v_sh.h * v_sh.w * v_sh.inl;
             assert v_words + C_MARGIN <= C_WORDS and v_bytes + C_STEPS(n).off <= C_REGION
                 report v_name & " does not fit the memory model" severity failure;
             v_aligned := C_STEPS(n).off mod C_BEAT = 0;
-            v_bad := G_WIN and (v_sh.fy * v_sh.fx > TAPS or (v_sh.inl /= 1 and v_sh.inl /= LANES) or not v_aligned);
+            v_bad := v_empty or (G_WIN and (v_sh.fy * v_sh.fx > TAPS or (v_sh.inl /= 1 and v_sh.inl /= LANES) or not v_aligned));
             v_buf := G_XBUF and v_bytes <= G_XBUF_BYTES and v_aligned and not v_bad;
 
             -- data

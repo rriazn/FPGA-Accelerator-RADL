@@ -53,6 +53,9 @@ package camus_pkg is
     function out_dim(i, f, s, p : natural) return natural;
     -- Element index of channel c at (y, x) in an h x w map: (((c / l) * h + y) * w + x) * l + c mod l, l = 16 or 1
     function elem_addr(c, y, x, h, w, l : natural) return natural;
+    -- Author: Olimjon Mirzayusupov: a layer without input or output: a size of 0, or a kernel larger than the padded input
+    -- the counters of layer_setup and loop_nest wrap on it, so the engines refuse it at start, as the stand-in c/accel_sim.c does
+    function layer_empty(cfg : layer_cfg_t) return boolean;
 end package camus_pkg;
 
 package body camus_pkg is
@@ -66,5 +69,11 @@ package body camus_pkg is
     begin
         return (((c / l) * h + y) * w + x) * l + c mod l;
     end function elem_addr;
+
+    function layer_empty(cfg : layer_cfg_t) return boolean is
+    begin
+        return cfg.c = 0 or cfg.k = 0 or cfg.h = 0 or cfg.w = 0
+            or cfg.h + 2 * cfg.pad < cfg.fy or cfg.w + 2 * cfg.pad < cfg.fx;
+    end function layer_empty;
 
 end package body camus_pkg;

@@ -14,6 +14,8 @@
 -- the core gets i_cfg with in_base = 0 so its x addresses are buffer offsets, and it runs one term per clock once the
 -- fill is done; otherwise (DDR fallback) the layer runs as without G_XBUF, one x read per term
 -- G_XBUF = false: the engine as above
+-- in every build a layer without input or output (layer_empty) does not start, it ends at once with the error flag, without a
+-- read or a write
 -- Author: Olimjon Mirzayusupov (3x3 window, task 4.2, docs/plans/window-unroll.md): G_WIN = true (needs G_XBUF) is v3
 -- the one core is conv_core_v3, up to TAPS MACs per clock, instead of conv_core_v1; the x reads per term do not exist then
 -- a layer that fits G_XBUF_BYTES is filled into input_buf as above, in words of 128 bit; window_gen reads it from there once
@@ -177,6 +179,8 @@ architecture rtl of conv_engine_v2 is
 
     -- control
     signal s_busy : std_logic := '0';
+    signal s_empty : std_logic; -- i_cfg has no input or no output, nothing may start
+    signal s_go : std_logic; -- this clock starts a layer
     signal s_core_done_seen : std_logic := '0';
     -- Author: Olimjon Mirzayusupov: errors only ever set s_err; "s_err <= s_err or ..." in two places of one process loses a
     -- read error that comes in the same clock as a clean write response, because the last assignment wins
@@ -247,10 +251,13 @@ begin
             o_w_data => s_w_data, o_w9_data => s_w9_data, o_b_data => s_b_data
         );
 
+    s_empty <= '1' when layer_empty(i_cfg) else '0';
+    s_go <= i_start and not s_busy and not s_empty;
+
     -- Author: Olimjon Mirzayusupov (input buffer): without G_XBUF the core starts with i_start and sees i_cfg as before
     gen_direct : if not G_XBUF generate
         s_core_cfg <= i_cfg;
-        s_core_start <= i_start and not s_busy;
+        s_core_start <= s_go;
     end generate gen_direct;
 
     -- with G_XBUF the core starts after the sizing (X_GO); from the buffer its input base is 0
@@ -392,7 +399,7 @@ begin
             if G_XBUF then
                 case s_xstate is
                     when X_IDLE =>
-                        if i_start = '1' and s_busy = '0' then
+                        if s_go = '1' then
                             s_cfg_q <= i_cfg;
                             s_use_buf <= '0';
                             s_xstate <= X_HW;
@@ -529,6 +536,11 @@ begin
                     s_cycles <= (others => '0');
                     s_core_done_seen <= '0';
                     s_err <= '0';
+                    -- Author: Olimjon Mirzayusupov: an empty layer ends at once, as if the core were done
+                    if s_empty = '1' then
+                        s_core_done_seen <= '1';
+                        s_err <= '1';
+                    end if;
                 end if;
             else
                 s_cycles <= s_cycles + 1;

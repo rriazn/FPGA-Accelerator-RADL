@@ -13,7 +13,7 @@ Everything between the CPU and the accelerator is outside it.
 | Date | Topic | Decision |
 |---|---|---|
 | 2026-11-09 | Board | **ZedBoard now; Ultra96 later and for good.** <br>- Built for the ZedBoard: 64-bit HP port, AXI3 limits. <br>- Switching to the Ultra96 is one line ([section 3.2](#32-switching-to-the-ultra96)). |
-| 2026-11-09 | 4 KB rule | **The master splits** (revised the same day; the first choice was "requesters split"). <br>- Requesters send up to 256 beats at any beat-aligned address and never need the rule. <br>- The master cuts every command at 4 KB and at the board's burst limit ([section 9](#9-burst-splitting-rule-inside-the-master)). <br>- This replaces [`vhdl-modules.md:205`](vhdl-modules.md#L205). |
+| 2026-11-09 | 4 KB rule | **The master splits** (revised the same day; the first choice was "requesters split"). <br>- Requesters send up to 256 beats at any beat-aligned address and never need the rule. <br>- The master cuts every command at 4 KB and at the board's burst limit ([section 9](#9-burst-splitting-rule-inside-the-master)). <br>- This replaces [`vhdl-modules.md:206`](vhdl-modules.md#L206). |
 | 2026-11-09 | Soft reset with bursts in flight | Direction: **drain in the master**. Deferred as technical debt [TD-3](#td-3-soft-reset-while-a-burst-is-in-flight). |
 | 2026-11-09 | Scope | Accelerator ↔ DDR over full AXI4 only. The CPU ↔ accelerator side is outside. |
 | 2026-11-09 | HP vs HPC | **Under discussion** ([section 4](#4-port-choice-hp-vs-hpc-under-discussion)). Interim choice: HP. |
@@ -43,12 +43,12 @@ Everything between the CPU and the accelerator is outside it.
 - **The CPU ↔ accelerator side:**
   - the AXI-Lite control link (`axi_lite_regs`), including where a soft-reset pulse comes from;
   - the ARM driver, cache maintenance and buffer allocation.
-- **`conv_accel_top`** ([task 2.3](vhdl-accelerator-tasks.md#L74), [`vhdl-modules.md:107`](vhdl-modules.md#L107)). It instantiates `axi_ddr_master` (F9); building the top itself is not part of this feature.
+- **`conv_accel_top`** ([task 2.3](vhdl-accelerator-tasks.md#L74), [`vhdl-modules.md:108`](vhdl-modules.md#L108)). It instantiates `axi_ddr_master` (F9); building the top itself is not part of this feature.
 - **Changing `conv_engine_v1`** so that it keeps more than one read in flight. The master supports it, but the engine change is its own task.
 - **The future requesters** of [step 4.1](vhdl-accelerator-tasks.md#L93) and [step 4.6](vhdl-accelerator-tasks.md#L98):
-  - who they are: [`weight_loader`](vhdl-modules.md#L300), the line-buffer fill driven by [`layer_sequencer`](vhdl-modules.md#L405), and [`skip_reader`](vhdl-modules.md#L495);
+  - who they are: [`weight_loader`](vhdl-modules.md#L301), the line-buffer fill driven by [`layer_sequencer`](vhdl-modules.md#L408), and [`skip_reader`](vhdl-modules.md#L498);
   - what they do here: send whole transfers of up to 256 beats, which the master splits, and get a stream slot.
-  - **ZedBoard note for them:** a 16-channel int8 pixel is 2 beats at 64 bit. Their pixel-wide ports ([`vhdl-modules.md:327`](vhdl-modules.md#L327), [`:514`](vhdl-modules.md#L514)) then need a 2-beat-to-pixel packer on their side.
+  - **ZedBoard note for them:** a 16-channel int8 pixel is 2 beats at 64 bit. Their pixel-wide ports ([`vhdl-modules.md:330`](vhdl-modules.md#L330), [`:517`](vhdl-modules.md#L517)) then need a 2-beat-to-pixel packer on their side.
 - **The Vivado block design** ([task 3.3](vhdl-accelerator-tasks.md#L82)), apart from the HP port facts in [section 3](#3-platforms).
 - **Any Xilinx AXI DMA IP.** [D3](vhdl-accelerator-tasks.md#L38) chose a custom master.
 
@@ -122,8 +122,8 @@ Switching back to the ZedBoard is the same steps with the ZedBoard values.
 ### 3.3 Verified so far
 
 **`conv_engine_v1` at 64 bit (2026-11-09).** It works unchanged. Its beat handling is generic:
-- `C_BEAT_BYTES` ([`conv_engine_v1.vhd:61`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L61));
-- `align()`, `pick_i8()` and `pick_i32()` ([`:70-89`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L70)).
+- `C_BEAT_BYTES` ([`conv_engine_v1.vhd:63`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L63));
+- `align()`, `pick_i8()` and `pick_i32()` ([`:72-89`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L72)).
 
 A reviewer also confirmed that no code in `vhdl/` needs `AXI_DATA_W` to be 128 or locally static.
 
@@ -243,7 +243,7 @@ Reads and writes share one `m_axi` bundle and one HP port. AR/R and AW/W/B are i
 
 ### Requester interface
 
-This is the planned interface ([`vhdl-modules.md:173`](vhdl-modules.md#L173)), widened to `G_N_RD` streams. The buses are flattened: stream `s` uses slice `s`. Address and length stay `unsigned`, as in the planned interface. `conv_engine_v1` connects to stream 0 unchanged, through `(0)` element associations ([plan F5](../../.gateflow/plans/axi-ddr-master.md#f5-axi_master_rd)).
+This is the planned interface ([`vhdl-modules.md:174`](vhdl-modules.md#L174)), widened to `G_N_RD` streams. The buses are flattened: stream `s` uses slice `s`. Address and length stay `unsigned`, as in the planned interface. `conv_engine_v1` connects to stream 0 unchanged, through `(0)` element associations ([plan F5](../../.gateflow/plans/axi-ddr-master.md#f5-axi_master_rd)).
 
 | Port | Dir | Width | Meaning |
 |---|---|---|---|
@@ -296,7 +296,7 @@ This is the planned interface ([`vhdl-modules.md:173`](vhdl-modules.md#L173)), w
 - **v1:** stream 0 (`conv_engine_v1`).
 - **From [step 4.1](vhdl-accelerator-tasks.md#L93):** streams 1 and 2 (weights, line-buffer fill).
 - **From [step 4.6](vhdl-accelerator-tasks.md#L98):** stream 3 (skip tensor).
-- **After 4.1–4.3:** `layer_sequencer` replaces `conv_engine_v1` ([`vhdl-modules.md:405`](vhdl-modules.md#L405)), so stream 0 is free again.
+- **After 4.1–4.3:** `layer_sequencer` replaces `conv_engine_v1` ([`vhdl-modules.md:408`](vhdl-modules.md#L408)), so stream 0 is free again.
 
 **Note for v1.** `conv_engine_v1` issues one single-beat read at a time and waits for it, so this master does not make v1 faster. A reviewer traced about 9 clocks per read at zero slave latency. The performance model already says v1 is limited by latency ([`performance-model.md:48`](performance-model.md#L48)). The gain comes once requesters issue bursts and keep several commands open ([step 4.1](vhdl-accelerator-tasks.md#L93)).
 
@@ -314,7 +314,7 @@ With the placeholder latency of 30 clocks ([`performance-model.md:28`](performan
 
 There is one write stream for now: the result path is the only writer, both in v1 and in the target design.
 
-The interface is the planned one ([`vhdl-modules.md:187`](vhdl-modules.md#L187)), with `unsigned` address and length. The `conv_engine_v1` ports connect directly: `o_wr_data_valid` → `i_wdata_valid`, `i_wr_done` ← `o_done`, and so on.
+The interface is the planned one ([`vhdl-modules.md:188`](vhdl-modules.md#L188)), with `unsigned` address and length. The `conv_engine_v1` ports connect directly: `o_wr_data_valid` → `i_wdata_valid`, `i_wr_done` ← `o_done`, and so on.
 
 1. **Command slot and splitter.** It holds `(addr, beats_left)` and uses the same split rule as reads: `n = burst_beats(...)`.
 2. **AW only once the data is there.** AW for a burst of `n` beats is issued only when both hold:
@@ -359,7 +359,7 @@ m_axi_bid, m_axi_bresp(1:0), m_axi_bvalid, m_axi_bready
 ```
 
 - There is no WID: the master is AXI4, and on the ZedBoard the converter adds it.
-- The wrapper only joins the two halves ([`vhdl-modules.md:116`](vhdl-modules.md#L116)): `axi_master_rd` drives AR/R and `axi_master_wr` drives AW/W/B.
+- The wrapper only joins the two halves ([`vhdl-modules.md:117`](vhdl-modules.md#L117)): `axi_master_rd` drives AR/R and `axi_master_wr` drives AW/W/B.
 
 ---
 
@@ -375,7 +375,7 @@ beats_to_4k  = (4096 - addr mod 4096) / BEAT_BYTES
 burst_beats(addr, beats_left, max_burst, data_w) = min(beats_left, max_burst, beats_to_4k)   -- 0 when beats_left = 0
 ```
 
-- **Alignment.** Addresses are always beat aligned. The engine already aligns them (`align()`, [`conv_engine_v1.vhd:70`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L70)).
+- **Alignment.** Addresses are always beat aligned. The engine already aligns them (`align()`, [`conv_engine_v1.vhd:72`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L72)).
 - **ZedBoard example** (64 bit, max 16): one command of 40 beats at `0x1000_0FE0` goes out as four bursts:
   - 4 beats at `0x1000_0FE0`, cut at 4 KB (`beats_to_4k = 32 / 8 = 4`);
   - 16 beats at `0x1000_1000`, cut at the burst limit;
@@ -424,13 +424,13 @@ A valid never depends on a ready in the same clock. Once valid is high, it stays
 ## 12. Verification
 
 **`axi_mem_model`** is a simulation-only AXI4 slave:
-- **Memory:** 4 regions at configurable bases. **The region size is a generic, default 256 KB.** That holds the largest accumulator buffer (200,704 B, [`architecture-spec.md:105`](architecture-spec.md#L105)) and the existing TB's result area. A write outside every region is a failure.
+- **Memory:** 4 regions at configurable bases. **The region size is a generic, default 256 KB.** That holds the largest accumulator buffer (200,704 B, [`architecture-spec.md:106`](architecture-spec.md#L106)) and the existing TB's result area. A write outside every region is a failure.
 - **Back-pressure and latency:** random AR/AW/W readiness, random read and write latency.
 - **Ordering:** out of order across IDs, in order within an ID.
 - **Acceptance limit:** configurable.
 - **Errors:** SLVERR in an address window, switched on and off by an input, so a TB can inject in one run only.
 - **Burst-length limit:** `G_MAX_BURST`; 16 models the ZedBoard's AXI3 port.
-- **Backdoor procedures** for preload and dump ([`vhdl-modules.md:526`](vhdl-modules.md#L526)).
+- **Backdoor procedures** for preload and dump ([`vhdl-modules.md:529`](vhdl-modules.md#L529)).
 
 **Checks** (assertions in the model, the masters and the TBs):
 1. No burst crosses 4 KB. AxLEN + 1 ≤ `G_MAX_BURST`. AxSIZE and AxBURST have their fixed values.
@@ -514,17 +514,17 @@ These are known gaps, deferred on purpose. Each one has an interim value or beha
 | [`axi-interfaces.md:55`](axi-interfaces.md#L55) | 128 bit = one pixel | true on the Ultra96 only; 2 beats on the ZedBoard |
 | [`axi-interfaces.md:57`](axi-interfaces.md#L57) | bursts from 4.1; "second AXI read stream" for 4.6 | the master supports bursts now; the skip tensor is stream 3 (ARID 3) on the same port |
 | [`axi-interfaces.md:89`](axi-interfaces.md#L89) | the ARM can soft-reset a running layer | a known risk until [TD-3](#td-3-soft-reset-while-a-burst-is-in-flight) is paid |
-| [`architecture-spec.md:37`](architecture-spec.md#L37) | one int8 pixel = one beat of a 128-bit port | board dependent |
-| [`architecture-spec.md:85`](architecture-spec.md#L85) | "a second AXI read stream" | stream 3 on the same master |
+| [`architecture-spec.md:38`](architecture-spec.md#L38) | one int8 pixel = one beat of a 128-bit port | board dependent |
+| [`architecture-spec.md:86`](architecture-spec.md#L86) | "a second AXI read stream" | stream 3 on the same master |
 | [`vhdl-accelerator-tasks.md:38`](vhdl-accelerator-tasks.md#L38) (D3) | bursts are added in 4.1 | the master supports bursts now; requesters use them from 4.1 |
 | [`vhdl-accelerator-tasks.md:39`](vhdl-accelerator-tasks.md#L39) (D4) | board revision open | ZedBoard bring-up (64-bit HP0, AXI3), Ultra96 later |
 | [`vhdl-modules.md:10`](vhdl-modules.md#L10) | AXI port naming "open" | decided: standard lowercase `m_axi_*` |
 | [`vhdl-modules.md:12`](vhdl-modules.md#L12) | `AXI_DATA_W = 128` | board dependent via `camus_pkg.BOARD` |
 | [`vhdl-modules.md:18`](vhdl-modules.md#L18) to `:44` | masters listed without a folder; no rows for the helpers | masters, `axi_skid`, `sync_fifo` and `axi_ddr_master` in `src/interface/`; `axi_pkg` in `src/` |
-| [`vhdl-modules.md:173`](vhdl-modules.md#L173) to `:198` | single-stream entities; `i_cmd_addr` "aligned to the burst start" | multi-stream read master, beat-aligned addresses, whole-transfer `i_cmd_len`, wrapper |
-| [`vhdl-modules.md:205`](vhdl-modules.md#L205) | the requester splits commands | the master splits |
-| [`vhdl-modules.md:265`](vhdl-modules.md#L265) | one command at a time, responses in order | the masters allow several; the v1 engine still uses one |
-| [`vhdl-modules.md:526`](vhdl-modules.md#L526) | model "preloaded from the exported files … dump" | backdoor preload and dump procedures |
+| [`vhdl-modules.md:174`](vhdl-modules.md#L174) to `:198` | single-stream entities; `i_cmd_addr` "aligned to the burst start" | multi-stream read master, beat-aligned addresses, whole-transfer `i_cmd_len`, wrapper |
+| [`vhdl-modules.md:206`](vhdl-modules.md#L206) | the requester splits commands | the master splits |
+| [`vhdl-modules.md:266`](vhdl-modules.md#L266) | one command at a time, responses in order | the masters allow several; the v1 engine still uses one |
+| [`vhdl-modules.md:529`](vhdl-modules.md#L529) | model "preloaded from the exported files … dump" | backdoor preload and dump procedures |
 | [`performance-model.md:27`](performance-model.md#L27) | AXI width 128 (placeholder) | 64 on the ZedBoard (`--axi-bits 64`) |
 | [`deliverable-11-11.md:67`](../deliverable-11-11.md#L67) (L4) | no status | status of this feature |
 
@@ -542,17 +542,17 @@ These are known gaps, deferred on purpose. Each one has an interim value or beha
 | Reset inversion at the top; soft reset of a running layer | [`axi-interfaces.md:59`](axi-interfaces.md#L59), [`axi-interfaces.md:89`](axi-interfaces.md#L89) |
 | ZedBoard used since 2026-11-04 | [`board-session.md:3`](../board-session.md#L3), [`deliverable-11-11.md:7`](../deliverable-11-11.md#L7) |
 | Deliverable row L4 | [`deliverable-11-11.md:67`](../deliverable-11-11.md#L67) |
-| PL → DDR through an HP port | [`architecture-spec.md:24`](architecture-spec.md#L24) |
-| Feature-map layout; one pixel = one 128-bit beat | [`architecture-spec.md:33`](architecture-spec.md#L33), [`architecture-spec.md:37`](architecture-spec.md#L37) |
-| DDR buffer sizes | [`architecture-spec.md:101`](architecture-spec.md#L101), [`architecture-spec.md:105`](architecture-spec.md#L105) |
+| PL → DDR through an HP port | [`architecture-spec.md:25`](architecture-spec.md#L25) |
+| Feature-map layout; one pixel = one 128-bit beat | [`architecture-spec.md:34`](architecture-spec.md#L34), [`architecture-spec.md:38`](architecture-spec.md#L38) |
+| DDR buffer sizes | [`architecture-spec.md:102`](architecture-spec.md#L102), [`architecture-spec.md:106`](architecture-spec.md#L106) |
 | D3 custom AXI master, D4 board and tools, D5 200 MHz | [`vhdl-accelerator-tasks.md:38`](vhdl-accelerator-tasks.md#L38), [`:39`](vhdl-accelerator-tasks.md#L39), [`:40`](vhdl-accelerator-tasks.md#L40) |
 | Tasks 2.3, 3.3, 4.0, 4.1, 4.6 | [`:74`](vhdl-accelerator-tasks.md#L74), [`:82`](vhdl-accelerator-tasks.md#L82), [`:92`](vhdl-accelerator-tasks.md#L92), [`:93`](vhdl-accelerator-tasks.md#L93), [`:98`](vhdl-accelerator-tasks.md#L98) |
 | Reset rule, AXI port naming, file locations | [`vhdl-modules.md:9`](vhdl-modules.md#L9), [`vhdl-modules.md:10`](vhdl-modules.md#L10), [`vhdl-modules.md:18`](vhdl-modules.md#L18) |
-| Planned top and masters | [`vhdl-modules.md:107`](vhdl-modules.md#L107), [`:166`](vhdl-modules.md#L166), [`:173`](vhdl-modules.md#L173), [`:187`](vhdl-modules.md#L187) |
-| 4 KB rule, old version (on the requester), replaced | [`vhdl-modules.md:205`](vhdl-modules.md#L205) |
-| `conv_engine_v1`'s assumptions about the master | [`vhdl-modules.md:265`](vhdl-modules.md#L265) |
-| Future requesters | [`vhdl-modules.md:300`](vhdl-modules.md#L300), [`:317`](vhdl-modules.md#L317), [`:405`](vhdl-modules.md#L405), [`:495`](vhdl-modules.md#L495) |
+| Planned top and masters | [`vhdl-modules.md:108`](vhdl-modules.md#L108), [`:167`](vhdl-modules.md#L167), [`:174`](vhdl-modules.md#L174), [`:188`](vhdl-modules.md#L188) |
+| 4 KB rule, old version (on the requester), replaced | [`vhdl-modules.md:206`](vhdl-modules.md#L206) |
+| `conv_engine_v1`'s assumptions about the master | [`vhdl-modules.md:266`](vhdl-modules.md#L266) |
+| Future requesters | [`vhdl-modules.md:301`](vhdl-modules.md#L301), [`:320`](vhdl-modules.md#L320), [`:408`](vhdl-modules.md#L408), [`:498`](vhdl-modules.md#L498) |
 | AXI width and latency placeholders | [`performance-model.md:27`](performance-model.md#L27), [`performance-model.md:28`](performance-model.md#L28), [`tools/perf_model.py:148`](../../tools/perf_model.py#L148) |
 | v1 is limited by latency | [`performance-model.md:48`](performance-model.md#L48) |
-| Engine command ports and beat helpers | [`conv_engine_v1.vhd:24`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L24), [`:61`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L61), [`:70`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L70) |
+| Engine command ports and beat helpers | [`conv_engine_v1.vhd:26`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L26), [`:63`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L63), [`:72`](../../vhdl/src/compute-engine/conv_engine_v1.vhd#L72) |
 | `AXI_DATA_W` today | [`camus_pkg.vhd:7`](../../vhdl/src/camus_pkg.vhd#L7) |

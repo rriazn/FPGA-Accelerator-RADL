@@ -155,11 +155,13 @@ begin
                 s_valid_d <= '0';
             end if;
 
-            -- lockstep (U10): window_gen walks the layer on its own, both must be at the same term
+            -- lockstep (U10), simulation only: window_gen walks the layer on its own, both must be at the same term
+            -- pragma translate_off
             assert s_step /= '1' or (s_wk = s_k and s_woy = s_oy and s_wox = s_ox and s_wc = s_c)
                 report "conv_core_v3: window " & integer'image(s_wk) & " " & integer'image(s_woy) & " " & integer'image(s_wox) & " "
                     & integer'image(s_wc) & " used for term " & integer'image(s_k) & " " & integer'image(s_oy) & " " & integer'image(s_ox)
                     & " " & integer'image(s_c) severity failure;
+            -- pragma translate_on
         end if;
     end process;
 

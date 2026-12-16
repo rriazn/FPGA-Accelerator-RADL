@@ -14,7 +14,7 @@
 -- the data width is camus_pkg.AXI_DATA_W, so BOARD selects 64 (ZEDBOARD) or 128 (ULTRA96)
 -- G_ENGINE = 2 tests conv_engine_v2 (weights and bias in ROM, see tb_conv_engine_v1): the weight region of the model is not
 -- loaded, W_BASE and B_BASE are ROM byte offsets, the bus must see no w or bias reads, G_ERR = 1 hits the first input beat,
--- G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects o_error with o_done and compares no values
+-- G_ROM_ERR (1 to 4, as in tb_conv_engine_v1) expects o_error with o_done and compares no values
 -- G_XBUF = true (with G_ENGINE = 2) adds input_buf of G_XBUF_BYTES: when the input fits, the bus carries the fill of
 -- ceil(bytes / beat) input beats in bursts and no other x read, otherwise the per-term x reads (DDR fallback)
 -- Author: Olimjon Mirzayusupov (G_WIN, task 4.2, docs/plans/window-unroll.md): G_WIN = true (with G_ENGINE = 2 and G_XBUF)
@@ -49,7 +49,7 @@ use work.axi_mem_model_shared.all;
 entity tb_conv_engine_axi is
     generic (
         G_ENGINE : natural range 1 to 2 := 1;
-        G_ROM_ERR : natural range 0 to 3 := 0;
+        G_ROM_ERR : natural range 0 to 4 := 0;
         G_LAYER : string := "tiny_a";
         G_FRAME : string := "f000";
         G_EXPORT : string := "../build/export";
@@ -359,7 +359,8 @@ begin
         variable v_run : natural := 0;
         variable v_exp_err : boolean;
         -- v2: ROM offsets of the layer, and the W_BASE and B_BASE written to the engine (differ with G_ROM_ERR)
-        variable v_w_off, v_b_off, v_w_cfg, v_b_cfg : natural := 0;
+        variable v_w_off, v_b_off, v_b_cfg : natural := 0;
+        variable v_w_cfg : unsigned(31 downto 0) := (others => '0');
 
         -- the ROM image of export.py, the reference of v2 reads its weights and bias from here
         impure function img_w return i8_vec is
@@ -609,12 +610,13 @@ begin
                 v_w_off := tiny_rom_off(G_LAYER).w;
                 v_b_off := tiny_rom_off(G_LAYER).b;
             end if;
-            v_w_cfg := v_w_off;
+            v_w_cfg := to_unsigned(v_w_off, 32);
             v_b_cfg := v_b_off;
             case G_ROM_ERR is
-                when 1 => v_w_cfg := v_w_off + 1;
+                when 1 => v_w_cfg := v_w_cfg + 1;
                 when 2 => v_b_cfg := v_b_off + 2;
                 when 3 => v_b_cfg := v_b_off + 4;
+                when 4 => v_w_cfg := (others => '1');
                 when others => null;
             end case;
         end if;
@@ -680,7 +682,7 @@ begin
             s_cfg.in_lanes <= C_SHAPE.inl;
             s_cfg.out_lanes <= C_SHAPE.outl;
             if G_ENGINE = 2 then
-                s_cfg.w_base <= to_unsigned(v_w_cfg, AXI_ADDR_W);
+                s_cfg.w_base <= v_w_cfg;
                 s_cfg.b_base <= to_unsigned(v_b_cfg, AXI_ADDR_W);
             end if;
             tick;

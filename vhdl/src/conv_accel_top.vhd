@@ -10,9 +10,9 @@
 -- the master port widths come from camus_pkg (BOARD), the AXI ID width must match the PS HP port or be narrower
 -- Author: Olimjon Mirzayusupov (input buffer): G_XBUF and G_XBUF_BYTES go to conv_engine_v2 (task 4.1, option A,
 -- docs/plans/input-buffers.md); G_RD_FIFO_BEATS is the read credit pool, 128 beats keep the fill bursts going
+-- against the HP port latency
 -- Author: Olimjon Mirzayusupov (3x3 window): G_WIN makes it v3 (task 4.2, docs/plans/window-unroll.md); VERSION stays 2, it
 -- says where the weights are
--- against the HP port latency
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;

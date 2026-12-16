@@ -8,7 +8,7 @@
 -- layers, data and memory map as in tb_conv_engine_axi (golden stem .. b3sc from G_EXPORT, or tiny_a .. tiny_e with random data)
 -- G_ENGINE = 2 builds the top level with conv_engine_v2 and checks VERSION (0 for v1, 2 for v2); the weight and bias regions of
 -- the model stay empty, W_BASE and B_BASE are written as ROM byte offsets, the bus must see no w or bias reads, G_ERR = 1 hits
--- the first input beat, G_ROM_ERR (1 to 3, as in tb_conv_engine_v1) expects STATUS.error with done and compares no values
+-- the first input beat, G_ROM_ERR (1 to 4, as in tb_conv_engine_v1) expects STATUS.error with done and compares no values
 -- Author: Olimjon Mirzayusupov (G_WIN, task 4.2, docs/plans/window-unroll.md): G_WIN = true (with G_ENGINE = 2 and G_XBUF)
 -- tests v3: the fill comes in whole 128-bit words, a layer too big for the buffer reads one word per tap inside the input
 -- and channel block, and a layer that v3 cannot run (tiny_f, tiny_g) must end with the error
@@ -39,7 +39,7 @@ use work.axi_mem_model_shared.all;
 entity tb_conv_accel_top is
     generic (
         G_ENGINE : natural range 1 to 2 := 1;
-        G_ROM_ERR : natural range 0 to 3 := 0;
+        G_ROM_ERR : natural range 0 to 4 := 0;
         G_LAYER : string := "tiny_a";
         G_FRAME : string := "f000";
         G_EXPORT : string := "../build/export";
@@ -345,7 +345,8 @@ begin
         variable v_ar0, v_aw0, v_b0, v_t0 : natural;
         variable v_val : std_logic_vector(31 downto 0);
         -- v2: ROM offsets of the layer, and the W_BASE and B_BASE written to the registers (differ with G_ROM_ERR)
-        variable v_w_off, v_b_off, v_w_cfg, v_b_cfg : natural := 0;
+        variable v_w_off, v_b_off, v_b_cfg : natural := 0;
+        variable v_w_cfg : unsigned(31 downto 0) := (others => '0');
 
         -- the ROM image of export.py, the reference of v2 reads its weights and bias from here
         impure function img_w return i8_vec is
@@ -616,7 +617,7 @@ begin
             lite_write(A_OUT_LANES, std_logic_vector(to_unsigned(C_SHAPE.outl, 32)));
             lite_write(A_IN_BASE, std_logic_vector(to_unsigned(C_IN_BASE, 32)));
             if G_ENGINE = 2 then
-                lite_write(A_W_BASE, std_logic_vector(to_unsigned(v_w_cfg, 32)));
+                lite_write(A_W_BASE, std_logic_vector(v_w_cfg));
                 lite_write(A_B_BASE, std_logic_vector(to_unsigned(v_b_cfg, 32)));
             else
                 lite_write(A_W_BASE, std_logic_vector(to_unsigned(C_W_BASE, 32)));
@@ -635,12 +636,13 @@ begin
                 v_w_off := tiny_rom_off(G_LAYER).w;
                 v_b_off := tiny_rom_off(G_LAYER).b;
             end if;
-            v_w_cfg := v_w_off;
+            v_w_cfg := to_unsigned(v_w_off, 32);
             v_b_cfg := v_b_off;
             case G_ROM_ERR is
-                when 1 => v_w_cfg := v_w_off + 1;
+                when 1 => v_w_cfg := v_w_cfg + 1;
                 when 2 => v_b_cfg := v_b_off + 2;
                 when 3 => v_b_cfg := v_b_off + 4;
+                when 4 => v_w_cfg := (others => '1');
                 when others => null;
             end case;
         end if;
@@ -712,7 +714,8 @@ begin
             expect_reg(A_IN_LANES, C_SHAPE.inl, "IN_LANES readback");
             expect_reg(A_IN_BASE, C_IN_BASE, "IN_BASE readback");
             if G_ENGINE = 2 then
-                expect_reg(A_W_BASE, v_w_cfg, "W_BASE readback");
+                lite_read(A_W_BASE, v_val);
+                check(v_val = std_logic_vector(v_w_cfg), "W_BASE readback");
                 expect_reg(A_B_BASE, v_b_cfg, "B_BASE readback");
             end if;
             expect_reg(A_OUT_BASE, C_OUT_BASE, "OUT_BASE readback");

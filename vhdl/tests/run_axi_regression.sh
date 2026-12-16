@@ -16,7 +16,7 @@
 # both sets print the cycles per layer and their sum, one frame
 # the block design wrapper of the board (conv_accel_bd_zed or conv_accel_bd) is compiled and started for 0 ns
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
-# the GHDL mcode build cannot run this script as written (no ghdl -e executables, see .claude/handover.md section 7):
+# the GHDL mcode build cannot run this script as written (no ghdl -e executables):
 # analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
 # needs build/export from python/export.py (quant_pkg.vhd, w_rom.mem, b_rom.mem, rom_map.txt) for the v2 runs
 # EXPORT=<dir> in the environment replaces ../build/export, for analysis and as G_EXPORT of the testbenches that read it
@@ -247,6 +247,8 @@ for e in 1 2; do run tb_conv_engine_axi $V3 -gG_LAYER=tiny_b -gG_ERR=$e; done
 run tb_conv_engine_axi $V3 -gG_LAYER=tiny_b -gG_ROM_ERR=3
 run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_RD_LAT_MAX=60
 run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
+# an input of exactly the buffer size (16 bytes) must still be filled, not read from DDR
+run tb_conv_engine_axi $V3 -gG_XBUF_BYTES=16 -gG_LAYER=tiny_d
 if [ $GOLDEN -eq 1 ]; then run tb_conv_engine_axi $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi
 if [ $GOLDEN_WIN -eq 1 ]; then golden_frame v3 $V3; fi
 

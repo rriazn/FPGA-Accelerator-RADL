@@ -78,6 +78,7 @@ end record;
 
 function out_dim(i, f, s, p : natural) return natural; -- (i + 2p - f) / s + 1
 function elem_addr(c, y, x, h, w, l : natural) return natural; -- the layout formula, l = lanes (VHDL is case-insensitive, so not "lanes")
+function layer_empty(cfg : layer_cfg_t) return boolean; -- a size of 0, or a kernel larger than the padded input; the engines refuse it
 ```
 
 Ranges (kernel and stride limits) are open; 3x3 and 1x1 with stride 1 and 2 are the minimum.
@@ -187,7 +188,7 @@ entity layer_setup is
 end entity;
 ```
 
-`o_done` comes `max(OH, OW) + 4` clocks after the edge that takes `i_start` (at most 60 for ResNet-8). The config must be valid (all sizes at least 1, `h + 2*pad >= fy`, `w + 2*pad >= fx`). The unit testbench is `vhdl/tests/unit/compute-engine/tb_layer_setup.vhd`: the ResNet-8 shapes, corner cases and 500 random configs (lanes 1 to 16, strides and pad up to 7, random bases), the exact setup length, the latched config, a start while busy and a reset in the middle.
+`o_done` comes `max(OH, OW) + 4` clocks after the edge that takes `i_start` (at most 60 for ResNet-8). The config must be valid (all sizes at least 1, `h + 2*pad >= fy`, `w + 2*pad >= fx`); the engines check this at start with `layer_empty`. The unit testbench is `vhdl/tests/unit/compute-engine/tb_layer_setup.vhd`: the ResNet-8 shapes, corner cases and 500 random configs (lanes 1 to 16, strides and pad up to 7, random bases), the exact setup length, the latched config, a start while busy and a reset in the middle.
 
 ### `addr_gen` (task 1.3)
 
@@ -310,6 +311,8 @@ end entity;
 **Write side.** The core's result strobes go into a fifo of address and data. A second state machine takes one entry at a time: command and data are presented together (each drops when accepted), then it waits for `i_wr_done`. The int32 is placed in its lane of the beat, `wstrb` marks those 4 bytes, `len` is 0 and `wlast` is 1. `i_ce` is held back while the fifo has fewer than 3 free places (one strobe is visible, one more can follow from the current `i_ce`).
 
 **Done and error.** `o_done` comes after the core is done, the fifo is empty and the last write response has arrived, so the ARM never reads stale DDR. A response with an error sets a flag that is reported as an `o_error` pulse together with `o_done`; v1 does not abort, the layer runs to the end. The flag is cleared at the next start. `o_busy` rises one clock after `i_start`, which is what `axi_lite_regs` assumes.
+
+**Empty layer** (2026-12-16, U13 in [window-unroll.md](window-unroll.md)). If `layer_empty(i_cfg)` is true at `i_start`, the core does not start: `o_done` and `o_error` come one clock after `o_busy`, without a read or a write. `conv_engine_v2` does the same in every build.
 
 **Assumptions about the masters (proposal, to agree with the master owner).**
 - One command at a time on each channel, responses in order (so there is no tag or ordering question). The masters themselves allow several commands in flight; `conv_engine_v1` still issues one at a time.

@@ -16,6 +16,7 @@ An int8 convolution accelerator in the programmable logic (PL) of the Avnet Ultr
 | Feature map layout | 16-channel-blocked with a lanes parameter L (D3), section 3 |
 | Requant multiplier | 16 bit, used by the ARM from v1 and by hardware from 4.6 (D6) |
 | Dataflow | output stationary, output parallel (plan) |
+| Layer limits, every version | C, K, H, W ≥ 1, kernel not larger than the padded input (H + 2·PAD ≥ FY, W + 2·PAD ≥ FX); any other layer ends with STATUS.error ([window-unroll.md](window-unroll.md), U13) |
 | Layer limits from v3 (4.2) | FY·FX ≤ 9, IN_LANES 1 or 16, IN_BASE beat aligned; any other layer ends with STATUS.error ([window-unroll.md](window-unroll.md), U1, U2, U11) |
 
 ## 2. System

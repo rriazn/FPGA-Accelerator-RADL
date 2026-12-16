@@ -1,7 +1,7 @@
 # Input buffers (task 4.1, Olim's part)
 
 Status 2026-12-14:
-- **Decided:** option A (the whole input map in BRAM), a 256 KB cache, and the DDR fallback for layers that don't fit. On the output side, 4.2 brings 8 writes in flight ([U9](window-unroll.md#L151)) and 4.3 brings bursts ([I7](#9-decisions)).
+- **Decided:** option A (the whole input map in BRAM), a 256 KB cache, and the DDR fallback for layers that don't fit. On the output side, 4.2 brings 8 writes in flight ([U9](window-unroll.md#L152)) and 4.3 brings bursts ([I7](#9-decisions)).
 - **Built in simulation:** tasks 1 to 3 ([section 12](#12-result-of-tasks-1-to-3-simulation)). Not synthesized, not run on a board.
 
 Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is in [weights-in-bram.md](weights-in-bram.md).
@@ -30,8 +30,8 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 - The v2 testbenches have since run with ROM images rebuilt from the per-layer `.mem` files, because `build/export` on this machine has none ([section 12](#12-result-of-tasks-1-to-3-simulation)).
 
 **The x side of v2, which is Olim's part:**
-- **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:325](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L325)). The core waits in `R_X_CMD` and `R_X_RSP` ([L364-388](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L364-L388)) and gets `i_ce` only in `R_GO` ([L315-317](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L315-L317)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
-- **Writes** (until 2026-12-15, changed by [task 6 of 4.2](window-unroll.md#L181)): also 1 beat with one in flight (`len = 0`, [L332](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L332)); the state `W_RSP` waited for B.
+- **x reads:** each x is a 1-beat DDR read with one read in flight (`len = 0`, [conv_engine_v2.vhd:332](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L332)). The core waits in `R_X_CMD` and `R_X_RSP` ([L371-395](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L371-L395)) and gets `i_ce` only in `R_GO` ([L322-324](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L322-L324)). That is 35,766,544 x reads per frame ([full-burst-plan.md:155](../full-burst-plan.md#L155)).
+- **Writes** (until 2026-12-15, changed by [task 6 of 4.2](window-unroll.md#L183)): also 1 beat with one in flight (`len = 0`, [L339](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L339)); the state `W_RSP` waited for B.
 - **Loop order:** k → oy → ox → c → fy → fx ([addr_gen.vhd:85](../../vhdl/src/compute-engine/addr_gen.vhd#L85), [loop_nest.vhd:18](../../vhdl/src/compute-engine/loop_nest.vhd#L18)). k is the outermost loop, so the whole input map is read once for every output channel.
 - **Expected v2 on the Ultra96:** 35.8 M x terms × 65 clocks + 1.6 M padding terms ≈ 2.33 G clocks, about 23 s per frame.
 - **Lower limit once every x is on chip:** 37.4 M terms at one per clock ≈ 0.37 s per frame. That is still 11× over the 33 ms deadline. 4.1 removes the wait for DDR; meeting the deadline needs 4.2 and 4.3.
@@ -41,10 +41,10 @@ Owner: Olim. Roman's weight part of [task 4.1](vhdl-accelerator-tasks.md#L93) is
 | Source | Assumption |
 |---|---|
 | [vhdl-accelerator-tasks.md:93](vhdl-accelerator-tasks.md#L93) | "input line buffers (Olim), so fewer DDR accesses" |
-| [vhdl-modules.md:450](vhdl-modules.md#L450) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L467](vhdl-modules.md#L467)) |
-| [architecture-spec.md](architecture-spec.md), L77 up to commit `f2a2add` | The line buffers feed a 3×3 window register. Since 2026-12-14 the spec says instead that they are not built ([L78](architecture-spec.md#L78)) |
-| [vhdl-modules.md:555](vhdl-modules.md#L555), [L573](vhdl-modules.md#L573) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L112)) |
-| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:219](vhdl-modules.md#L219) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
+| [vhdl-modules.md:453](vhdl-modules.md#L453) | `line_buffer`: FY rows of all channel blocks in BRAM. Written from the AXI read stream, read as the FY rows of one column (3 × 16 channels). Capacity C × W × FY, 2,688 B for this network ([L470](vhdl-modules.md#L470)) |
+| [architecture-spec.md](architecture-spec.md), L77 up to commit `f2a2add` | The line buffers feed a 3×3 window register. Since 2026-12-14 the spec says instead that they are not built ([L79](architecture-spec.md#L79)) |
+| [vhdl-modules.md:558](vhdl-modules.md#L558), [L576](vhdl-modules.md#L576) | A new `layer_sequencer` drives them with the loop order `oy, ox, kblk, c`, so each input pixel is read once ([spec open point 3](architecture-spec.md#L113)) |
+| [axi-ddr-master.md:297](axi-ddr-master.md#L297), [axi-interfaces.md:58](axi-interfaces.md#L58), [vhdl-modules.md:220](vhdl-modules.md#L220) | The fill uses read stream 2 with multi-beat commands; bursts arrive with 4.1 |
 | [weights-in-bram.md:304](weights-in-bram.md#L304), [L309](weights-in-bram.md#L309) | The line buffers remove the remaining x reads and replace the `R_X_*` path of `conv_engine_v2`. The weight side touches only the w and b ports and the error flag |
 | [perf_model.py:39](../../tools/perf_model.py#L39) | v2 = weights + line buffers: 37.4 M cycles, 20 BRAM36 |
 
@@ -134,7 +134,7 @@ The master offers:
 - Uses 1–2 BRAM36.
 - Matches the plan and spec wording.
 - Map height is unlimited (the limit is 4·C·W bytes).
-- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L112) and [vhdl-modules.md:573](vhdl-modules.md#L573) want.
+- Puts the pixel loops outside k, as [spec open point 3](architecture-spec.md#L113) and [vhdl-modules.md:576](vhdl-modules.md#L576) want.
 
 **Cons:**
 - Rewrites three tested modules and their testbenches for no speed gain over A.
@@ -186,7 +186,7 @@ The master offers:
 | Size | 77,776 B, set by the model | `G_XBUF_BYTES` = 256 KB ([I5](#9-decisions)) |
 | Control | none, always valid | fill FSM; the core is held until the fill ends |
 | Read timing | enable samples the address, data comes the next clock, held while enable is 0 | same |
-| Out of range | reads 0; `conv_engine_v2` sets the error flag ([L519-521](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L519-L521)) | reads 0 (top and left padding addresses wrap there); a layer that is too big runs with the DDR fallback ([I6](#9-decisions)) |
+| Out of range | reads 0; `conv_engine_v2` sets the error flag ([L526-528](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L526-L528)) | reads 0 (top and left padding addresses wrap there); a layer that is too big runs with the DDR fallback ([I6](#9-decisions)) |
 
 **What is new in A.** As an idea, nothing: A is `weight_rom`'s approach applied to x. The whole tensor sits on chip and `addr_gen` addresses it as an offset from a base. Only these parts are new:
 - a write port;
@@ -201,7 +201,7 @@ The master offers:
 
 **A builds on Roman's v2; it is an addition, not a fork.**
 - **Same engine:** A is the `G_XBUF = true` branch of `conv_engine_v2` ([I1](#9-decisions)). With `G_XBUF = false` the engine is Roman's v2, unchanged.
-- **`weight_rom` is untouched:** the same instance keeps serving w and b ([conv_engine_v2.vhd:243-248](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L243-L248)).
+- **`weight_rom` is untouched:** the same instance keeps serving w and b ([conv_engine_v2.vhd:247-252](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L247-L252)).
 - **`input_buf` is a new entity next to it, not a copy of its code:** it is a RAM with a write port and no loading from files.
 - **Same enable:** both memories take the core's addresses with the same `s_ce`, so x, w and b of a term arrive in the same clock.
 - **What A takes from `weight_rom`:** the idea (the whole tensor on chip, addressed by `addr_gen` as an offset) and the read contract.
@@ -253,7 +253,7 @@ The cache holds one layer's whole input map: ceil(C/L)·L·H·W bytes. Largest l
 
 **Write bursts are built together with 4.3** ([I7](#9-decisions)). Until then the writes stay single beats:
 - one in flight up to 2026-12-15;
-- 8 in flight since then, with the 4.2 engine change ([U9](window-unroll.md#L151)). It applies to every build of `conv_engine_v2`, so 4.1 gains from it too.
+- 8 in flight since then, with the 4.2 engine change ([U9](window-unroll.md#L152)). It applies to every build of `conv_engine_v2`, so 4.1 gains from it too.
 
 **Which step brings write bursts.** A burst needs consecutive results at consecutive addresses. In the output layout `[K/16][OH][OW][16]` int32, result (k, oy, ox) is at byte ((k/16 · OH + oy) · OW + ox) · 64 + (k mod 16) · 4.
 - **4.1 and 4.2:** one output channel at a time (k outermost). Consecutive results are 64 B apart: k = 0 writes bytes 0, 64, 128, ..., and bytes 4 to 63 of each pixel come in the 15 later passes.
@@ -272,7 +272,7 @@ The cache holds one layer's whole input map: ceil(C/L)·L·H·W bytes. Largest l
 | 4.2, 9 MACs | 4.87 M | 16.6 M, 166 ms | 5.2 M, 52 ms | no burst possible (order) | only with O2 |
 | 4.3, 144 MACs | 0.30 M | 16.6 M, 166 ms | 2.1 M, 21 ms | 0.33 M, 3.3 ms | 0.31 M, 3.1 ms |
 
-- **4.2** needs several writes in flight, not bursts. Single beats, 8 in flight, take it from 166 ms to 52 ms. They are part of the 4.2 plan ([U9](window-unroll.md#L151)).
+- **4.2** needs several writes in flight, not bursts. Single beats, 8 in flight, take it from 166 ms to 52 ms. They are part of the 4.2 plan ([U9](window-unroll.md#L152)).
 - **4.3** needs bursts. Bursts of one pixel take it to 3.3 ms; the 256-beat stream gains another 0.2 ms.
 - **The stem** stays write-bound in 4.3 (12.5 k beats against 3.1 k compute cycles) until Fusion ([4.6](vhdl-accelerator-tasks.md#L98)) makes the output int8.
 
@@ -288,7 +288,7 @@ The analysis below was written before this; it is kept for the choice among O1 t
   - Loop order kblk → oy → ox → lane → c → fy → fx, where k = kblk·16 + lane.
   - The 16 lanes of a pixel are computed one after another, so the results come out in address order: +4 B each. The whole layer output is one sequential stream from `out_base`, as long as K is a multiple of `out_lanes`.
   - A 4 KB FIFO packs the results into beats and the beats into 256-beat bursts.
-- **O3, single-beat writes with 8 in flight.** No bursts. 4.2 takes this path ([U9](window-unroll.md#L151)).
+- **O3, single-beat writes with 8 in flight.** No bursts. 4.2 takes this path ([U9](window-unroll.md#L152)).
 
 **Expected result** (Ultra96, 100 MHz, 4.1 at 37.4 M compute clocks per frame):
 
@@ -301,7 +301,7 @@ The analysis below was written before this; it is kept for the choice among O1 t
 | RTL changed | write FSM | engine, new RAM | `loop_nest`, `addr_gen`, `layer_setup` (with a generic, so v1 and v2 keep their order), engine, FIFO |
 | In 4.3 | write path redone | not needed with kblk outermost (writes are already sequential); with pixels outermost a whole-map buffer is needed instead | kept: 4.3 runs the lane loop in parallel and writes 64 B per pixel into the same stream |
 
-**What 4.3 looks like with O2** (16 lanes × 9 taps; 304 k compute cycles per frame, [spec 6.3](architecture-spec.md#L89)):
+**What 4.3 looks like with O2** (16 lanes × 9 taps; 304 k compute cycles per frame, [spec 6.3](architecture-spec.md#L90)):
 - The writes overlap compute on every layer except the stem.
 - The stem has C = 1, so a pixel's 64 B are ready every cycle against 16 B per beat. It is write-bound: 12.5 k beats against 3.1 k compute cycles.
 - Frame: about 314 k cycles, 3.1 ms at 100 MHz. This is the perf model's v4 figure ([performance-model.md:40](performance-model.md#L40)).
@@ -335,7 +335,7 @@ The cache size has to be shown across layer sizes, not only on this network.
 - CYCLES on the board, giving clocks per MAC;
 - bit-exact or not against the C reference;
 - computed from the shape: DDR bytes read and written;
-- each point runs on two bitstreams: v2 (`G_XBUF = false`) and 4.1. Both read VERSION 2, because VERSION says where the weights are, not which engine runs ([U8](window-unroll.md#L150), [conv_accel_top.vhd:127](../../vhdl/src/conv_accel_top.vhd#L127)). So the CSV gets the bitstream name from the command line, not from the hardware;
+- each point runs on two bitstreams: v2 (`G_XBUF = false`) and 4.1. Both read VERSION 2, because VERSION says where the weights are, not which engine runs ([U8](window-unroll.md#L151), [conv_accel_top.vhd:127](../../vhdl/src/conv_accel_top.vhd#L127)). So the CSV gets the bitstream name from the command line, not from the hardware;
 - the model curve from `tools/perf_model.py` is plotted next to the measured points, once the model is extended (task 6).
 
 **Limits:**
@@ -359,12 +359,12 @@ The cache size has to be shown across layer sizes, not only on this network.
 | I3 | Has v2 run on a board? (2026-12-13) | No. The weights-only data point comes from the `G_XBUF = false` build. |
 | I4 | A, B or C? (2026-12-14) | **A**, the whole input map in BRAM ([section 4](#a-whole-input-map-in-bram-chosen-i4)). |
 | I5 | Cache size? (2026-12-14) | **256 KB**, `G_XBUF_BYTES = 262144`, 64 BRAM36. Covers every layer input of ResNet-8, ResNet-20 and ResNet-18; ResNet-18's first layer fits only with `in_lanes = 1` ([section 6](#6-cache-size-256-kb-i5)). |
-| I6 | A layer whose input does not fit? (2026-12-14) | **DDR fallback:** the layer runs with v2's per-term x reads. A misaligned `in_base` takes the same path. v3 handles both cases differently ([U2](window-unroll.md#L144)). |
-| I7 | Output side, O1 to O3? (2026-12-14) | **Built together with 4.3.** First decided "after 4.3" and revised the same day: with 4.3's compute of 0.30 M clocks per frame, today's writes would cost about 16.6 M clocks, so 4.3 is not complete without the write path ([section 7](#7-output-side)). Until then the writes stay single beats: one in flight as in v2, and 8 in flight from 4.2 ([U9](window-unroll.md#L151)). |
+| I6 | A layer whose input does not fit? (2026-12-14) | **DDR fallback:** the layer runs with v2's per-term x reads. A misaligned `in_base` takes the same path. v3 handles both cases differently ([U2](window-unroll.md#L145)). |
+| I7 | Output side, O1 to O3? (2026-12-14) | **Built together with 4.3.** First decided "after 4.3" and revised the same day: with 4.3's compute of 0.30 M clocks per frame, today's writes would cost about 16.6 M clocks, so 4.3 is not complete without the write path ([section 7](#7-output-side)). Until then the writes stay single beats: one in flight as in v2, and 8 in flight from 4.2 ([U9](window-unroll.md#L152)). |
 
 ## 10. Open questions
 
-None. The write side changes with 4.2 ([U9](window-unroll.md#L151)) and 4.3 ([I7](#9-decisions)).
+None. The write side changes with 4.2 ([U9](window-unroll.md#L152)) and 4.3 ([I7](#9-decisions)).
 
 ## 11. Tasks
 
@@ -375,8 +375,8 @@ None. The write side changes with 4.2 ([U9](window-unroll.md#L151)) and 4.3 ([I7
    - size and alignment check, and the DDR fallback (I6);
    - `G_RD_FIFO_BEATS` = 128 in `conv_accel_top`.
 3. **Done (simulation).** `tb_conv_engine_v1`, `tb_conv_engine_axi` and `tb_conv_accel_top` with `G_XBUF`, plus the regression script. At about one clock per MAC, simulating all golden layers becomes practical.
-4. Output side: 8 writes in flight with 4.2 ([U9](window-unroll.md#L151)), bursts with 4.3 ([I7](#9-decisions)). The frame times per write path are in [section 7](#7-output-side).
-5. Synthesis: BRAM count, WNS at 10 ns. Board: `G_XBUF = false` and `true`, `accel_golden` on all nine layers, `camus_accel` bit-exact, CYCLES per layer. Both bitstreams read VERSION 2, so every result names its bitstream. Build both from the same commit, because the write change of 4.2 ([U9](window-unroll.md#L151)) applies to both.
+4. Output side: 8 writes in flight with 4.2 ([U9](window-unroll.md#L152)), bursts with 4.3 ([I7](#9-decisions)). The frame times per write path are in [section 7](#7-output-side).
+5. Synthesis: BRAM count, WNS at 10 ns. Board: `G_XBUF = false` and `true`, `accel_golden` on all nine layers, `camus_accel` bit-exact, CYCLES per layer. Both bitstreams read VERSION 2, so every result names its bitstream. Build both from the same commit, because the write change of 4.2 ([U9](window-unroll.md#L152)) applies to both.
 6. Sweep ([section 8](#8-sweep-across-layer-sizes)) on both bitstreams. First:
    - extend `tools/perf_model.py` for the sweep shapes, the cache size and the fallback;
    - write `c/accel_sweep.c`, with the bitstream name as an argument.
@@ -407,7 +407,7 @@ Status 2026-12-14: built and passing in GHDL; not synthesized, not run on a boar
 | Baseline: the tree before this change, with the stack fix below | 83 of 83 | not run |
 | With this change: all earlier runs, plus `tb_input_buf`, the engine with `G_XBUF`, both fallbacks, error injection, and all nine golden layers through the buffer | 134 of 134 | 134 of 134 |
 
-**Golden layers:** every layer is bit-exact. Over the frame: 37,419,021 cycles for 37,381,120 MACs on the ZedBoard, 1.001 clocks per MAC (2026-12-16; 37,617,065 on 2026-12-14, with one write in flight). The table per layer is in [full-burst-plan.md, End result](../full-burst-plan.md#L217). The stem took 1.44 clocks per MAC with the single write in flight and takes 1.004 since [task 6 of 4.2](window-unroll.md#L181).
+**Golden layers:** every layer is bit-exact. Over the frame: 37,419,021 cycles for 37,381,120 MACs on the ZedBoard, 1.001 clocks per MAC (2026-12-16; 37,617,065 on 2026-12-14, with one write in flight). The table per layer is in [full-burst-plan.md, End result](../full-burst-plan.md#L217). The stem took 1.44 clocks per MAC with the single write in flight and takes 1.004 since [task 6 of 4.2](window-unroll.md#L183).
 
 **`tiny_a`, same setup as the full-burst plan:** 5,714 cycles with the buffer, 46,736 for v2 and 94,886 for v1, all for 5,670 MACs.
 

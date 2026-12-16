@@ -1,6 +1,6 @@
 # 3×3 window unroll (task 4.2)
 
-Status 2026-12-16: **in progress, tasks 1 to 8 of 10 are done (simulation), audited and corrected ([section 8](#8-tasks)).** Decisions U1 to U12 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks). One point is open, older than 4.2: layers with a size of 0 (end of section 8).
+Status 2026-12-16: **in progress, tasks 1 to 8 of 10 are done (simulation), audited and corrected ([section 8](#8-tasks)).** Decisions U1 to U13 are in [section 6](#6-decisions), the starting point in [section 7](#7-starting-point), the tasks in [section 8](#8-tasks).
 
 Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus adder tree", version v3. Owner: Olim, all of 4.2 (U4).
 
@@ -30,13 +30,13 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | Window | none, the core asks for one x per term | new [window_gen.vhd](../../vhdl/src/compute-engine/window_gen.vhd): 9 taps per clock | 4 |
 | `addr_gen` | weight pointer + 1 per term | generic `G_WIN`: + FY·FX per input channel ([addr_gen.vhd:107](../../vhdl/src/compute-engine/addr_gen.vhd#L107)) | 5 |
 | Core | `conv_core_v1`, six loops, a term is 1 MAC | new [conv_core_v3.vhd](../../vhdl/src/compute-engine/conv_core_v3.vhd), four loops, a term is FY·FX MACs | 5 |
-| Writes | 1 in flight, the FSM waits for B | 8 in flight, no wait ([conv_engine_v2.vhd:471](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L471)) | 6 |
-| Layer over 256 KB | one DDR read per term | `window_gen` reads tap words from DDR ([conv_engine_v2.vhd:207](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L207)) | 7 |
-| Layer checks | none: kernels up to 7×7 and 1 to 16 lanes get through ([axi_lite_regs.vhd:129-133](../../vhdl/src/interface/axi_lite_regs.vhd#L129-L133)) | three checks, STATUS.error at once ([conv_engine_v2.vhd:239](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L239)) | 7 |
+| Writes | 1 in flight, the FSM waits for B | 8 in flight, no wait ([conv_engine_v2.vhd:478](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L478)) | 6 |
+| Layer over 256 KB | one DDR read per term | `window_gen` reads tap words from DDR ([conv_engine_v2.vhd:211](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L211)) | 7 |
+| Layer checks | none: sizes of 0, kernels up to 7×7 and 1 to 16 lanes get through ([axi_lite_regs.vhd:129-133](../../vhdl/src/interface/axi_lite_regs.vhd#L129-L133)) | three checks in v3 (U1, U2, U11) and one in every version (U13), STATUS.error at once ([conv_engine_v2.vhd:243](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L243)) | 7 |
 | Wrappers | build v2, `G_XBUF` is not set | build v3, `G_XBUF` and `G_WIN` set to true ([conv_accel_bd.vhd:93](../../vhdl/src/conv_accel_bd.vhd#L93)) | 7 |
-| Testbenches | expect at least 1 clock per MAC ([tb_conv_accel_top.vhd:749](../../vhdl/tests/integration/tb_conv_accel_top.vhd#L749), [tb_conv_engine_v1.vhd:729](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L729)) | at least 1 clock per 9 MACs | 7 |
+| Testbenches | expect at least 1 clock per MAC ([tb_conv_accel_top.vhd:772](../../vhdl/tests/integration/tb_conv_accel_top.vhd#L772), [tb_conv_engine_v1.vhd:752](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L752)) | at least 1 clock per 9 MACs | 7 |
 
-**Does not change:** the C code, the register map, the ROM image and `export.py`, both AXI masters, `loop_nest`, `layer_setup`, `mac_int8`, `conv_core_v1`. `conv_engine_v1` only got a bug fix: it lost a read error that came with a clean write response.
+**Does not change:** the C code, the register map, the ROM image and `export.py`, both AXI masters, `loop_nest`, `layer_setup`, `mac_int8`, `conv_core_v1`. `conv_engine_v1` got a bug fix (it lost a read error that came with a clean write response) and the check of U13.
 
 ## 3. Design
 
@@ -92,6 +92,7 @@ flowchart LR
 **`conv_engine_v2`** with `G_WIN : boolean := false`, which needs `G_XBUF`
 - **One core per build (U5):** false = `conv_core_v1` with the `R_X_*` path, true = `conv_core_v3`. Sizing, fill, result FIFO and write FSM are shared.
 - **Checks in the sizing:** FY·FX > 9 (U1), `in_base` not beat aligned (U2), L not 1 or 16 (U11). Each sets the error flag and goes straight to the end-of-layer logic: no core start, no read, no write.
+- **Check at start, every build and `conv_engine_v1`:** an empty layer (U13) ends the same way, before the sizing.
 - **`ce`:** the result FIFO has room. If the window is not loaded, the core keeps its term and sends a bubble down the pipeline. So the last result always drains, also when no window follows.
 - **Beat packer (U6), ZedBoard only:** joins two 64-bit beats into one word, for the fill and for the DDR path. The fill therefore asks for an even number of beats.
 - **Weight range:** w_addr + FY·FX > `G_W_BYTES` sets the error flag. The sum has one bit more than the address, so a W_BASE of 0xFFFFFFFF cannot wrap to a valid offset.
@@ -150,8 +151,9 @@ A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 | U8 | VERSION register? (2026-12-14) | **Stays 2.** It tells the C code where the weights are, not which engine runs. |
 | U9 | Writes in 4.2? (2026-12-15) | **8 single beats in flight, in every build**, no generic. v2 never ran on a board ([I3](input-buffers.md#L359)), so no measured row needs the old write FSM. |
 | U10 | How does `window_gen` walk the windows? (2026-12-15) | **Its own iterator plus a lockstep assert.** Reusing `addr_gen` would need a faked config that depends on its internals. |
-| U11 | Input lanes other than 1 or 16? (2026-12-15) | **STATUS.error** with `G_WIN`. The spec allows only 1 and 16 ([architecture-spec.md:51](architecture-spec.md#L51)), but the registers let 1 to 16 through, and `window_gen` would compute wrong sums. |
+| U11 | Input lanes other than 1 or 16? (2026-12-15) | **STATUS.error** with `G_WIN`. The spec allows only 1 and 16 ([architecture-spec.md:52](architecture-spec.md#L52)), but the registers let 1 to 16 through, and `window_gen` would compute wrong sums. |
 | U12 | Pipeline depth? (2026-12-15) | **Registers at the DSP inputs, after the products and after the tree.** This keeps the ROM output and its 16:1 byte shift out of the multiplier's path. |
+| U13 | A layer without input or output? (2026-12-16) | **STATUS.error in every version, v1 included.** Such an *empty layer* has C, K, H or W = 0, or a kernel larger than the padded input (H + 2·PAD < FY, W + 2·PAD < FX). The stand-in refuses the same layers ([accel_sim.c:54](../../c/accel_sim.c#L54)). |
 
 ## 7. Starting point
 
@@ -193,7 +195,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 
 **Task 7, what the testbenches must learn:**
 - **Cycle checks:** at least MACs / 9, not MACs.
-- **x reads on the DDR path:** K · ceil(C/L) · (taps inside the input) words. On the ZedBoard each is a 2-beat read, which two checks rejected before ([tb_conv_engine_v1.vhd:376](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L376), [tb_conv_engine_axi.vhd:425](../../vhdl/tests/integration/tb_conv_engine_axi.vhd#L425)).
+- **x reads on the DDR path:** K · ceil(C/L) · (taps inside the input) words. On the ZedBoard each is a 2-beat read, which two checks rejected before ([tb_conv_engine_v1.vhd:399](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L399), [tb_conv_engine_axi.vhd:425](../../vhdl/tests/integration/tb_conv_engine_axi.vhd#L425)).
 - **Write overlap (task 6):** `tb_conv_engine_v1` answers one write at a time, so it cannot show it. `tb_conv_engine_axi` uses the real master; it checks that more than one write was in flight (done).
 
 **Rows in the results table:** v2, 4.1 (`G_XBUF`) and v3 (`G_XBUF` + `G_WIN`), all from one commit. The new write FSM is in each of them, so each row adds one thing.
@@ -203,10 +205,11 @@ Checked on 2026-12-15, code at `2f8d083`:
 - **Fixed:** the lockstep assert is hidden from synthesis, like the one in `axi_master_wr`.
 - **Added to the regression:** W_BASE 0xFFFFFFFF, an input base at 8 bytes, the block design wrapper, and `tb_layer_sequence`: different layers one after the other on one engine, refused and DDR layers in between. The other testbenches only repeat one layer.
 - **Watch in task 9:** 4.1 has the longest path, ROM → byte select → multiplier, which has no input register: 6.9 ns in Yosys without wiring, v3 has 4.8 ns. If v2 or 4.1 miss 10 ns, run them at a lower clock.
-- **Open, all versions:** a layer with C, K, H or W = 0 is not refused, and from reading the code it never ends.
+- **Fixed, all versions: an empty layer (U13) ran without an end.** In the synthesized netlist of v1, 300,000 clocks with ideal memory: with C = 0 it only reads. With K, H or W = 0, or a kernel larger than the padded input, it writes past the output buffer, up to 284 KB in that time. On a board that can overwrite memory of Linux. Now the engine refuses the layer after one clock, without a read or a write. The check costs 28 to 86 cells in Yosys and does not touch the longest path.
+- **Bitstreams built before this fix have the same code,** the v1 bitstreams on the boards too (not tried there). `camus_accel` never sends such a layer.
 
 ## 9. What carries into 4.3
 
 - `pe_array` is 16 `pe_lane`s on the same `window_gen` output.
 - **The 9-byte reader of U3 does not carry over.** 16 byte rotations would cost about 5 k LUTs (*estimate*). 4.3 needs a new image layout with one bank per lane anyway ([weights-in-bram.md:310](weights-in-bram.md#L310)).
-- Writes become one 64 B burst per output pixel ([I7](input-buffers.md#L363)). The loop order is decided there ([spec open point 3](architecture-spec.md#L112)).
+- Writes become one 64 B burst per output pixel ([I7](input-buffers.md#L363)). The loop order is decided there ([spec open point 3](architecture-spec.md#L113)).

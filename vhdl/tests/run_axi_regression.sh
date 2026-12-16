@@ -295,5 +295,12 @@ run tb_conv_accel_top $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_RD_LAT_MAX=60
 run tb_conv_accel_top $V3 -gG_XBUF_BYTES=64 -gG_LAYER=tiny_b -gG_ERR=1
 if [ $GOLDEN -eq 1 ]; then run tb_conv_accel_top $V3 -gG_LAYER=b3sc -gG_FRAME=f000; fi
 
+# a layer without input or output (a size of 0, or a kernel larger than the padded input): v1, v2, 4.1 and v3 must refuse it
+# one_px has a kernel exactly as large as the padded input and must run
+for e in "-gG_ENGINE=1" "-gG_ENGINE=2" "-gG_ENGINE=2 -gG_XBUF=true" "$V3"; do
+    for l in zero_c zero_k zero_h zero_w flat_y flat_x one_px; do run tb_conv_engine_v1 $e -gG_LAYER=$l; done
+    for l in zero_k flat_y; do run tb_conv_accel_top $e -gG_LAYER=$l; done
+done
+
 echo "board $BOARD_ID: $((N - FAILS)) of $N runs passed"
 [ $FAILS -eq 0 ]

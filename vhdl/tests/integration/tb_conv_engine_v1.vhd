@@ -19,6 +19,8 @@
 -- tests v3: the fill comes in whole 128-bit words, a layer too big for the buffer reads one word per tap inside the input
 -- and channel block, and a layer that v3 cannot run (tiny_f, tiny_g, or G_IN_OFF not beat aligned) must end with the error
 -- flag and without any read or write
+-- Author: Olimjon Mirzayusupov: zero_c, zero_k, zero_h, zero_w, flat_y and flat_x (a size of 0, or a kernel larger than the
+-- padded input) must end like that in every version; one_px, where the kernel is exactly as large, must run
 -- run from vhdl/ (GHDL, VHDL-2008):
 -- ghdl -a --std=08 --workdir=<dir> ../build/export/quant_pkg.vhd src/camus_pkg.vhd tests/models/rom_image_pkg.vhd src/compute-engine/{layer_setup,loop_nest,addr_gen,mac_int8,pe_lane,window_gen,conv_core_v1,conv_core_v3,weight_rom,input_buf,conv_engine_v1,conv_engine_v2}.vhd tests/integration/tb_conv_engine_v1.vhd
 -- ghdl -r --std=08 --workdir=<dir> tb_conv_engine_v1 -gG_LAYER=tiny_b
@@ -90,10 +92,30 @@ architecture sim of tb_conv_engine_v1 is
         elsif name = "tiny_f" then return (2, 3, 7, 7, 5, 5, 1, 2, 16, 16, false); -- 5x5 kernel, v3 refuses it
         elsif name = "tiny_g" then return (2, 6, 5, 5, 3, 3, 1, 1, 4, 16, false); -- 4 input lanes, v3 refuses them
         elsif name = "tiny_h" then return (2, 1, 4, 5, 3, 3, 1, 1, 1, 16, false); -- 20 input bytes, 3 beats of 64 bit: half a word is left
+        elsif name = "zero_c" then return (2, 0, 4, 4, 3, 3, 1, 1, 1, 16, false); -- no input channel: every version refuses this and the next five
+        elsif name = "zero_k" then return (0, 2, 4, 4, 3, 3, 1, 1, 1, 16, false); -- no output channel
+        elsif name = "zero_h" then return (2, 1, 0, 4, 3, 3, 1, 2, 1, 16, false); -- no input row, only padding
+        elsif name = "zero_w" then return (2, 1, 4, 0, 3, 3, 1, 2, 1, 16, false); -- no input column, only padding
+        elsif name = "flat_y" then return (2, 1, 1, 5, 3, 3, 1, 0, 1, 16, false); -- kernel higher than the padded input
+        elsif name = "flat_x" then return (2, 1, 5, 1, 3, 3, 1, 0, 1, 16, false); -- kernel wider than the padded input
+        elsif name = "one_px" then return (2, 1, 1, 1, 3, 3, 1, 1, 1, 16, false); -- kernel exactly as large as the padded input, must run
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
     end function get_shape;
+
+    constant C_SHAPE : t_shape := get_shape(G_LAYER);
+    -- Author: Olimjon Mirzayusupov: a size of 0 or a kernel larger than the padded input, every version refuses the layer
+    constant C_EMPTY : boolean := C_SHAPE.c = 0 or C_SHAPE.k = 0 or C_SHAPE.h = 0 or C_SHAPE.w = 0
+        or C_SHAPE.h + 2 * C_SHAPE.pad < C_SHAPE.fy or C_SHAPE.w + 2 * C_SHAPE.pad < C_SHAPE.fx;
+
+    function out_size(i, f, s, p : natural) return natural is
+    begin
+        if C_EMPTY then
+            return 0;
+        end if;
+        return out_dim(i, f, s, p);
+    end function out_size;
 
     -- v2: ROM byte offsets (W_BASE, B_BASE) of the small layers, inside the network image on purpose
     type t_off is record
@@ -110,14 +132,15 @@ architecture sim of tb_conv_engine_v1 is
         elsif name = "tiny_f" then return (20000, 4 * 10);
         elsif name = "tiny_g" then return (30001, 4 * 20);
         elsif name = "tiny_h" then return (35003, 4 * 40);
+        elsif name = "one_px" then return (50001, 4 * 50);
+        elsif C_EMPTY then return (0, 0); -- refused, the offsets do not matter
         end if;
         report "no ROM offset for " & name severity failure;
         return (0, 0);
     end function tiny_rom_off;
 
-    constant C_SHAPE : t_shape := get_shape(G_LAYER);
-    constant C_OH : natural := out_dim(C_SHAPE.h, C_SHAPE.fy, C_SHAPE.stride, C_SHAPE.pad);
-    constant C_OW : natural := out_dim(C_SHAPE.w, C_SHAPE.fx, C_SHAPE.stride, C_SHAPE.pad);
+    constant C_OH : natural := out_size(C_SHAPE.h, C_SHAPE.fy, C_SHAPE.stride, C_SHAPE.pad);
+    constant C_OW : natural := out_size(C_SHAPE.w, C_SHAPE.fx, C_SHAPE.stride, C_SHAPE.pad);
     constant C_TERMS : natural := C_SHAPE.k * C_OH * C_OW * C_SHAPE.c * C_SHAPE.fy * C_SHAPE.fx;
     constant C_OUTS : natural := C_SHAPE.k * C_OH * C_OW;
 
@@ -146,9 +169,9 @@ architecture sim of tb_conv_engine_v1 is
     -- input buffer: bytes of the input layout, whether this layer runs from the buffer, the x beats the model must see
     constant C_X_BYTES : natural := ((C_SHAPE.c + C_SHAPE.inl - 1) / C_SHAPE.inl) * C_SHAPE.inl * C_SHAPE.h * C_SHAPE.w;
     constant C_USE_BUF : boolean := G_ENGINE = 2 and G_XBUF and C_X_BYTES <= G_XBUF_BYTES and C_IN_ADDR mod C_BEAT = 0;
-    -- v3 refuses the layer: kernel, lanes or alignment
-    constant C_BAD : boolean := G_WIN and (C_SHAPE.fy * C_SHAPE.fx > TAPS or (C_SHAPE.inl /= 1 and C_SHAPE.inl /= LANES)
-                                           or C_IN_ADDR mod C_BEAT /= 0);
+    -- the engine refuses the layer: every version an empty one, v3 also because of kernel, lanes or alignment
+    constant C_BAD : boolean := C_EMPTY or (G_WIN and (C_SHAPE.fy * C_SHAPE.fx > TAPS or (C_SHAPE.inl /= 1 and C_SHAPE.inl /= LANES)
+                                                       or C_IN_ADDR mod C_BEAT /= 0));
     constant C_WORD_BEATS : positive := LANES / C_BEAT; -- beats of a 128-bit word
 
     function x_beats_exp return natural is

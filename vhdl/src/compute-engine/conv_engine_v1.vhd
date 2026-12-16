@@ -5,6 +5,8 @@
 -- results go through a small fifo to axi_master_wr, one write command at a time, i_ce drops before the fifo is full
 -- o_done comes after the last write response, o_error is a pulse together with it if any response was not OKAY
 -- v1 does not abort on an error, the layer runs to the end
+-- Author: Olimjon Mirzayusupov: a layer without input or output (layer_empty) does not start, it ends at once with the error flag,
+-- without a read or a write
 library ieee;
 use ieee.numeric_std.all;
 use ieee.std_logic_1164.all;
@@ -116,6 +118,7 @@ architecture rtl of conv_engine_v1 is
 
     -- control
     signal s_busy : std_logic := '0';
+    signal s_empty : std_logic; -- i_cfg has no input or no output, nothing may start
     signal s_core_done_seen : std_logic := '0';
     -- Author: Olimjon Mirzayusupov: errors only ever set s_err; with "s_err <= s_err or ..." a read error that came in the same
     -- clock as a clean write response was lost, because the last assignment in the process wins
@@ -135,7 +138,8 @@ begin
             o_out_we => s_out_we, o_out_addr => s_out_addr, o_out_data => s_out_data
         );
 
-    s_core_start <= i_start and not s_busy;
+    s_empty <= '1' when layer_empty(i_cfg) else '0';
+    s_core_start <= i_start and not s_busy and not s_empty;
 
     -- Up to 2 results are in flight (one strobe now, one from this ce), so 3 free places are kept in reserve
     s_fifo_ok <= '1' when s_f_cnt <= G_FIFO_DEPTH - 3 else '0';
@@ -304,6 +308,11 @@ begin
                     s_cycles <= (others => '0');
                     s_core_done_seen <= '0';
                     s_err <= '0';
+                    -- Author: Olimjon Mirzayusupov: an empty layer ends at once, as if the core were done
+                    if s_empty = '1' then
+                        s_core_done_seen <= '1';
+                        s_err <= '1';
+                    end if;
                 end if;
             else
                 s_cycles <= s_cycles + 1;

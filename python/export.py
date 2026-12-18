@@ -32,6 +32,16 @@ def blocked(a):
     return a.reshape(C // L, L, H, W).transpose(0, 2, 3, 1)
 
 
+def w16_words(w):
+    """int8 [K][C][FY][FX] -> uint8 [ceil(K/16)*C][144], row = kblk * C + c, byte l * 9 + t = lane l, tap t (zero padded)"""
+    K, C, FY, FX = w.shape
+    assert FY * FX <= 9, 'kernel larger than 3x3'
+    nkb = (K + 15) // 16
+    a = np.zeros((nkb * 16, C, 9), np.int8)
+    a[:K, :, :FY * FX] = w.reshape(K, C, FY * FX)
+    return a.reshape(nkb, 16, C, 9).transpose(0, 2, 1, 3).reshape(nkb * C, 144).view(np.uint8)
+
+
 def write_rom(q):
     """Concatenated weight/bias images for the on-chip ROMs + rom_map.txt, returns the quant_pkg size constants"""
     ws = [np.asarray(q[n + '_w']).ravel() for n, *_ in CONVS]
@@ -40,17 +50,23 @@ def write_rom(q):
     assert w_img.size == sum(w.size for w in ws) and b_img.size == sum(b.size for b in bs)
     write_mem(OUT / 'w_rom.mem', w_img, 8)
     write_mem(OUT / 'b_rom.mem', b_img, 32)
-    rows = ['# name w_off w_bytes b_off b_bytes (byte offsets: W_BASE and B_BASE of v2)\n']
-    w_off = b_off = 0
-    for (n, *_), w, b in zip(CONVS, ws, bs):
+    # 16-lane image: one 144-byte word per (layer, k block, c), written as 288 hex digits, byte 0 rightmost
+    w16 = [w16_words(np.asarray(q[n + '_w'])) for n, *_ in CONVS]
+    w16_img = np.concatenate(w16)
+    (OUT / 'w16_rom.mem').write_text(''.join(r[::-1].tobytes().hex() + '\n' for r in w16_img))
+    rows = ['# name w_off w_bytes b_off b_bytes w16_off (byte offsets: W_BASE and B_BASE of VERSION 2; '
+            'w16_off: W_BASE of VERSION 3, a word index into w16_rom.mem)\n']
+    w_off = b_off = w16_off = 0
+    for (n, *_), w, b, x in zip(CONVS, ws, bs, w16):
         assert b_off % 4 == 0
-        rows.append('%s %d %d %d %d\n' % (n, w_off, w.size, b_off, 4 * b.size))
+        rows.append('%s %d %d %d %d %d\n' % (n, w_off, w.size, b_off, 4 * b.size, w16_off))
         w_off += w.size
         b_off += 4 * b.size
-    assert w_off == w_img.size and b_off == 4 * b_img.size
+        w16_off += len(x)
+    assert w_off == w_img.size and b_off == 4 * b_img.size and w16_off == len(w16_img)
     (OUT / 'rom_map.txt').write_text(''.join(rows))
     return ('  constant W_ROM_BYTES : natural := %d;\n  constant B_ROM_WORDS : natural := %d;\n'
-            % (w_img.size, b_img.size))
+            '  constant W16_ROM_WORDS : natural := %d;\n' % (w_img.size, b_img.size, len(w16_img)))
 
 
 def golden_hw(q):

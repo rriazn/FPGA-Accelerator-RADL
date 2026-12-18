@@ -18,7 +18,7 @@
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
 # the GHDL mcode build cannot run this script as written (no ghdl -e executables, see .claude/handover.md section 7):
 # analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
-# needs build/export from python/export.py (quant_pkg.vhd, w_rom.mem, b_rom.mem, rom_map.txt) for the v2 runs
+# needs build/export from python/export.py (quant_pkg.vhd, w_rom.mem, b_rom.mem, w16_rom.mem, rom_map.txt) for the v2 runs
 # EXPORT=<dir> in the environment replaces ../build/export, for analysis and as G_EXPORT of the testbenches that read it
 set -u
 EXPORT=${EXPORT:-../build/export}
@@ -54,15 +54,15 @@ if ! grep -q "constant BOARD : board_t := $BOARD_ID;" src/camus_pkg.vhd; then
 fi
 grep -q "constant BOARD : board_t := $BOARD_ID;" "$PKG" || { echo "could not select $BOARD_ID in camus_pkg"; exit 2; }
 echo "board $BOARD_ID, camus_pkg from $PKG, workdir $W"
-# the v2 runs need the ROM images, quant_pkg and rom_map.txt of python/export.py
-for f in quant_pkg.vhd w_rom.mem b_rom.mem rom_map.txt; do
+# the v2 and v4 runs need the ROM images, quant_pkg and rom_map.txt of python/export.py
+for f in quant_pkg.vhd w_rom.mem b_rom.mem w16_rom.mem rom_map.txt; do
     [ -f "$EXPORT/$f" ] || { echo "$EXPORT/$f is missing, run python/export.py first (docker, see docs/software.md)"; exit 2; }
 done
 
 SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      src/compute-engine/layer_setup.vhd src/compute-engine/loop_nest.vhd src/compute-engine/addr_gen.vhd src/compute-engine/mac_int8.vhd
      src/compute-engine/pe_lane.vhd src/compute-engine/window_gen.vhd src/compute-engine/conv_core_v3.vhd
-     src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd src/compute-engine/input_buf.vhd
+     src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd src/compute-engine/weight_rom16.vhd src/compute-engine/input_buf.vhd
      src/compute-engine/conv_engine_v1.vhd src/compute-engine/conv_engine_v2.vhd
      src/interface/axi_lite_regs.vhd src/interface/sync_fifo.vhd src/interface/axi_skid.vhd
      src/interface/axi_master_rd.vhd src/interface/axi_master_wr.vhd src/interface/axi_ddr_master.vhd
@@ -71,6 +71,7 @@ SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      tests/unit/tb_camus_pkg.vhd tests/unit/tb_axi_pkg.vhd
      tests/unit/compute-engine/tb_layer_setup.vhd tests/unit/compute-engine/tb_loop_nest.vhd tests/unit/compute-engine/tb_addr_gen.vhd
      tests/unit/compute-engine/tb_mac_int8.vhd tests/unit/compute-engine/tb_requant.vhd tests/unit/compute-engine/tb_weight_rom.vhd
+     tests/unit/compute-engine/tb_weight_rom16.vhd
      tests/unit/compute-engine/tb_input_buf.vhd tests/unit/compute-engine/tb_pe_lane.vhd tests/unit/compute-engine/tb_window_gen.vhd
      tests/unit/interface/tb_axi_lite_regs.vhd tests/unit/interface/tb_sync_fifo.vhd tests/unit/interface/tb_axi_skid.vhd
      tests/unit/interface/tb_axi_mem_model.vhd tests/unit/interface/tb_axi_master_rd.vhd tests/unit/interface/tb_axi_master_wr.vhd
@@ -78,7 +79,7 @@ SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      tests/integration/tb_conv_accel_top.vhd tests/integration/tb_layer_sequence.vhd"
 ghdl -a --std=08 --workdir="$W" $SRC > "$W/logs/analysis.log" 2>&1 || { echo "ANALYSIS FAILED, see $W/logs/analysis.log"; exit 1; }
 
-TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_input_buf tb_pe_lane tb_window_gen tb_axi_lite_regs tb_sync_fifo tb_axi_skid
+TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_weight_rom16 tb_input_buf tb_pe_lane tb_window_gen tb_axi_lite_regs tb_sync_fifo tb_axi_skid
      tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_core_v3 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top tb_layer_sequence $WRAPPER"
 for t in $TBS; do
     (cd "$W" && ghdl -e --std=08 --workdir="$W" "$t") > "$W/logs/elab_$t.log" 2>&1 || { echo "ELABORATION FAILED: $t"; exit 1; }
@@ -92,7 +93,7 @@ run() {
     LOG=$log
     # the weight ROM init needs a 600 kB stack object, more than the 128 kB default of the GHDL LLVM build
     local extra=(--max-stack-alloc=0)
-    case $t in tb_weight_rom|tb_conv_core_v1|tb_conv_core_v3|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top|tb_layer_sequence) extra+=("-gG_EXPORT=$EXPORT") ;; esac
+    case $t in tb_weight_rom|tb_weight_rom16|tb_conv_core_v1|tb_conv_core_v3|tb_conv_engine_v1|tb_conv_engine_axi|tb_conv_accel_top|tb_layer_sequence) extra+=("-gG_EXPORT=$EXPORT") ;; esac
     N=$((N + 1))
     if timeout 3600 "$W/$t" "$@" "${extra[@]}" > "$log" 2>&1 && grep -qE "\(report note\): PASS$" "$log"; then
         printf "PASS  %-20s %s\n" "$t" "$*"
@@ -131,6 +132,7 @@ for e in 55 58 62 70; do run tb_conv_engine_v1 -gG_LAYER=tiny_e -gG_ERR_RD=$e; d
 
 # v2 (weights and bias in ROM, docs/plans/weights-in-bram.md): the ROM, the VERSION register, the engine
 run tb_weight_rom
+run tb_weight_rom16
 run tb_axi_lite_regs -gG_VERSION=2
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=$l; done
 for e in 1 2 3; do run tb_conv_engine_v1 -gG_ENGINE=2 -gG_LAYER=tiny_b -gG_ROM_ERR=$e; done

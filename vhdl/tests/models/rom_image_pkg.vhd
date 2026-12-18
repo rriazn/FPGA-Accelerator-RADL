@@ -11,12 +11,18 @@ use work.camus_pkg.all;
 package rom_image_pkg is
     type i8_vec is array (natural range <>) of act_t;
     type i32_vec is array (natural range <>) of acc_t;
+    -- Author: Roman Riazanov (16 lanes, task 4.3): one 16 lane weight word, lane l tap t at bits 8(9l+t)+7 to 8(9l+t)
+    type w16_vec is array (natural range <>) of std_logic_vector(LANES * TAPS * ACT_W - 1 downto 0);
 
     -- one hex value per line, exactly n non-empty lines
     impure function read_i8_mem(path : string; n : positive) return i8_vec;
     impure function read_i32_mem(path : string; n : positive) return i32_vec;
+    -- one line of LANES * TAPS * 2 hex digits per word (w16_rom.mem), exactly n non-empty lines
+    impure function read_w16_mem(path : string; n : positive) return w16_vec;
     -- byte offsets of a conv layer in the two images, fails with a report if the name is missing
     procedure rom_map_lookup(path, name : string; variable w_off, b_off : out natural);
+    -- word index of a conv layer in w16_rom.mem (column 6 of rom_map.txt)
+    procedure rom_map_lookup16(path, name : string; variable w16_off : out natural);
 end package rom_image_pkg;
 
 package body rom_image_pkg is
@@ -104,6 +110,34 @@ package body rom_image_pkg is
         return v_mem;
     end function read_i32_mem;
 
+    impure function read_w16_mem(path : string; n : positive) return w16_vec is
+        file f : text;
+        variable v_st : file_open_status;
+        variable v_l : line;
+        variable v_v : std_logic_vector(LANES * TAPS * ACT_W - 1 downto 0);
+        variable v_mem : w16_vec(0 to n - 1);
+        variable v_i : natural := 0;
+    begin
+        file_open(v_st, f, path, read_mode);
+        assert v_st = open_ok report "cannot open " & path severity failure;
+        while not endfile(f) loop
+            readline(f, v_l);
+            if not is_blank(v_l.all) then
+                assert v_i < n report path & " has more than " & integer'image(n) & " lines" severity failure;
+                assert v_l.all'length = v_v'length / 4
+                    report path & " line " & integer'image(v_i) & " has " & integer'image(v_l.all'length) & " characters, expected "
+                    & integer'image(v_v'length / 4) severity failure;
+                hread(v_l, v_v);
+                v_mem(v_i) := v_v;
+                v_i := v_i + 1;
+            end if;
+        end loop;
+        file_close(f);
+        assert v_i = n report path & " has " & integer'image(v_i) & " lines, expected " & integer'image(n)
+            severity failure;
+        return v_mem;
+    end function read_w16_mem;
+
     procedure rom_map_lookup(path, name : string; variable w_off, b_off : out natural) is
         file f : text;
         variable v_st : file_open_status;
@@ -124,5 +158,25 @@ package body rom_image_pkg is
         file_close(f);
         assert v_found report "layer " & name & " not in " & path severity failure;
     end procedure rom_map_lookup;
+
+    procedure rom_map_lookup16(path, name : string; variable w16_off : out natural) is
+        file f : text;
+        variable v_st : file_open_status;
+        variable v_l : line;
+        variable v_found : boolean := false;
+    begin
+        file_open(v_st, f, path, read_mode);
+        assert v_st = open_ok report "cannot open " & path severity failure;
+        while not endfile(f) and not v_found loop
+            readline(f, v_l);
+            if token(v_l.all, 0) = name then
+                assert not is_blank(token(v_l.all, 5)) report path & " has no column 6 (w16_off), run python/export.py" severity failure;
+                w16_off := natural'value(token(v_l.all, 5));
+                v_found := true;
+            end if;
+        end loop;
+        file_close(f);
+        assert v_found report "layer " & name & " not in " & path severity failure;
+    end procedure rom_map_lookup16;
 
 end package body rom_image_pkg;

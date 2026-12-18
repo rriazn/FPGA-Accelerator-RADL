@@ -96,9 +96,10 @@ Weights are int8 `[K][C][FY][FX]` row-major, biases int32 `[K]`, for each layer 
 |---|---|
 | `weights.h` | C arrays `<layer>_w`, `<layer>_b`, plus `#define`s for dims, stride, pad, `<LAYER>_M0`, `<LAYER>_SHIFT`, `B1SKIP_*`, `POOL_N`, `fc_w[2][64]`, `fc_b[2]` |
 | `<layer>_w.mem`, `<layer>_b.mem` | same data as hex, one value per line (2 digits for weights, 8 for biases, two's complement), for BRAM init |
-| `quant_pkg.vhd` | VHDL package with `M0` / `SHIFT` constants per layer and the ROM sizes `W_ROM_BYTES`, `B_ROM_WORDS` |
+| `quant_pkg.vhd` | VHDL package with `M0` / `SHIFT` constants per layer and the ROM sizes `W_ROM_BYTES`, `B_ROM_WORDS`, `W16_ROM_WORDS` |
 | `w_rom.mem`, `b_rom.mem` | all conv layers concatenated in `CONVS` order (no FC), same hex format as the per-layer files: 76,432 int8 weights and 336 int32 biases, for the on-chip weight ROM ([weights-in-bram.md](plans/weights-in-bram.md)) |
-| `rom_map.txt` | `name w_off w_bytes b_off b_bytes` per conv layer, decimal byte offsets into the two ROM images (W_BASE and B_BASE of the v2 accelerator) |
+| `w16_rom.mem` | weight image for the 16-lane accelerator (VERSION 3), 673 lines of 288 hex digits = 144 bytes: one word per (layer, k block, c) in `CONVS` order, word = `w16_off + kblk * C + c`. Byte 0 is the rightmost pair; byte `l * 9 + t` is the weight of output channel `kblk * 16 + l`, input channel c, tap t (row-major FY x FX), `00` where the channel is past K or the tap past FY * FX ([lane-unroll plan](../.claude/plans/2026-12-18-task-4.3-16-lanes.md)) |
+| `rom_map.txt` | `name w_off w_bytes b_off b_bytes w16_off` per conv layer: decimal byte offsets into `w_rom.mem` and `b_rom.mem` (W_BASE and B_BASE of the v2 accelerator) and the word index into `w16_rom.mem` (W_BASE of VERSION 3). The C readers use the first five fields |
 | `layers.txt`, `fc_w.mem`, `fc_b.mem` | layer table (`name K C FY FX stride pad m0 shift`, plus `b1skip` and `fc` rows) and the FC weights; with the `.mem` files this is everything the C baseline loads |
 | `test_x.bin` | int8 `[200][112][112]`, the test frames, already quantized |
 | `test_y.bin` | uint8 `[200]`, labels (0 = 2CH, 1 = 4CH) |

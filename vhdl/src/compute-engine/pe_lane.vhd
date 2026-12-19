@@ -1,12 +1,5 @@
 -- Author: Olimjon Mirzayusupov
--- pe_lane: one output channel with TAPS MACs per clock (task 4.2, docs/plans/window-unroll.md U12)
--- a term is one input channel of one window: TAPS int8 x int8 products, added up in a tree, then accumulated in int32
--- o_acc = bias + sum over the terms from i_first to i_last, the bias is taken with the first term
--- stages: operands (the input registers of the DSPs), products, tree sum, accumulator; all of them move only with i_en = 1
--- i_valid = 0 is a bubble: it moves through the stages and changes nothing, so terms need not follow each other directly
--- o_acc_valid is one clock long and comes after the 4th enabled edge, the edge that takes the last term is the 1st
--- it cannot be stalled; o_acc holds until the first term of the next element reaches the accumulator
--- unused taps (kernels with fy * fx < TAPS, padding) must come as x = 0
+-- pe_lane: one output channel
 library ieee;
 use ieee.numeric_std.all;
 use ieee.std_logic_1164.all;

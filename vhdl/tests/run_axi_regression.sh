@@ -61,26 +61,29 @@ done
 
 SRC="$EXPORT/quant_pkg.vhd $PKG tests/models/rom_image_pkg.vhd src/axi_pkg.vhd
      src/compute-engine/layer_setup.vhd src/compute-engine/loop_nest.vhd src/compute-engine/addr_gen.vhd src/compute-engine/mac_int8.vhd
-     src/compute-engine/pe_lane.vhd src/compute-engine/window_gen.vhd src/compute-engine/conv_core_v3.vhd
+     src/compute-engine/pe_lane.vhd src/compute-engine/pe_array.vhd src/compute-engine/window_gen.vhd src/compute-engine/conv_core_v3.vhd
      src/compute-engine/requant.vhd src/compute-engine/conv_core_v1.vhd src/compute-engine/weight_rom.vhd src/compute-engine/weight_rom16.vhd src/compute-engine/input_buf.vhd
      src/compute-engine/conv_engine_v1.vhd src/compute-engine/conv_engine_v2.vhd
      src/interface/axi_lite_regs.vhd src/interface/sync_fifo.vhd src/interface/axi_skid.vhd
      src/interface/axi_master_rd.vhd src/interface/axi_master_wr.vhd src/interface/axi_ddr_master.vhd
+     src/compute-engine/pixel_writer.vhd
      src/conv_accel_top.vhd src/$WRAPPER.vhd
      tests/models/axi_mem_model_pkg.vhd tests/models/axi_mem_model_shared.vhd tests/models/axi_mem_model.vhd
      tests/unit/tb_camus_pkg.vhd tests/unit/tb_axi_pkg.vhd
      tests/unit/compute-engine/tb_layer_setup.vhd tests/unit/compute-engine/tb_loop_nest.vhd tests/unit/compute-engine/tb_addr_gen.vhd
      tests/unit/compute-engine/tb_mac_int8.vhd tests/unit/compute-engine/tb_requant.vhd tests/unit/compute-engine/tb_weight_rom.vhd
      tests/unit/compute-engine/tb_weight_rom16.vhd
-     tests/unit/compute-engine/tb_input_buf.vhd tests/unit/compute-engine/tb_pe_lane.vhd tests/unit/compute-engine/tb_window_gen.vhd
+     tests/unit/compute-engine/tb_input_buf.vhd tests/unit/compute-engine/tb_pe_lane.vhd tests/unit/compute-engine/tb_pe_array.vhd
+     tests/unit/compute-engine/tb_window_gen.vhd
      tests/unit/interface/tb_axi_lite_regs.vhd tests/unit/interface/tb_sync_fifo.vhd tests/unit/interface/tb_axi_skid.vhd
      tests/unit/interface/tb_axi_mem_model.vhd tests/unit/interface/tb_axi_master_rd.vhd tests/unit/interface/tb_axi_master_wr.vhd
+     tests/unit/compute-engine/tb_pixel_writer.vhd
      tests/integration/tb_conv_core_v1.vhd tests/integration/tb_conv_core_v3.vhd tests/integration/tb_conv_engine_v1.vhd tests/integration/tb_conv_engine_axi.vhd
      tests/integration/tb_conv_accel_top.vhd tests/integration/tb_layer_sequence.vhd"
 ghdl -a --std=08 --workdir="$W" $SRC > "$W/logs/analysis.log" 2>&1 || { echo "ANALYSIS FAILED, see $W/logs/analysis.log"; exit 1; }
 
-TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_weight_rom16 tb_input_buf tb_pe_lane tb_window_gen tb_axi_lite_regs tb_sync_fifo tb_axi_skid
-     tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_conv_core_v1 tb_conv_core_v3 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top tb_layer_sequence $WRAPPER"
+TBS="tb_camus_pkg tb_axi_pkg tb_layer_setup tb_loop_nest tb_addr_gen tb_mac_int8 tb_requant tb_weight_rom tb_weight_rom16 tb_input_buf tb_pe_lane tb_pe_array tb_window_gen tb_axi_lite_regs tb_sync_fifo tb_axi_skid
+     tb_axi_mem_model tb_axi_master_rd tb_axi_master_wr tb_pixel_writer tb_conv_core_v1 tb_conv_core_v3 tb_conv_engine_v1 tb_conv_engine_axi tb_conv_accel_top tb_layer_sequence $WRAPPER"
 for t in $TBS; do
     (cd "$W" && ghdl -e --std=08 --workdir="$W" "$t") > "$W/logs/elab_$t.log" 2>&1 || { echo "ELABORATION FAILED: $t"; exit 1; }
 done
@@ -161,6 +164,8 @@ run tb_conv_engine_v1 -gG_ENGINE=2 -gG_XBUF=true -gG_IN_OFF=3 -gG_LAYER=tiny_a
 # 3x3 window (task 4.2, docs/plans/window-unroll.md): the 9 tap lane without and with stalls and bubbles
 run tb_pe_lane -gG_STALL=0 -gG_BUBBLE=0
 for s in $SEEDS; do run tb_pe_lane -gG_STALL=50 -gG_BUBBLE=30 -gG_SEED=$s; done
+run tb_pe_array -gG_STALL=0 -gG_BUBBLE=0
+for s in $SEEDS; do run tb_pe_array -gG_STALL=50 -gG_BUBBLE=30 -gG_SEED=$s; done
 # the window loader: from a 1 clock memory (with the speed check) and from one that answers late
 run tb_window_gen
 for s in $SEEDS; do
@@ -216,6 +221,9 @@ done
 
 # AXI-P4: write master, configurations w1..w5 of the plan
 for c in 1 2 3 4 5; do for s in $SEEDS; do run tb_axi_master_wr -gG_CFG=$c -gG_SEED=$s; done; done
+# 16 lanes (task 4.3): the pixel burst writer on the real write master
+run tb_pixel_writer -gG_READY_PCT=100 -gG_WR_LAT_MAX=0
+for s in $SEEDS; do run tb_pixel_writer -gG_READY_PCT=50 -gG_WR_LAT_MAX=40 -gG_DEPTH=4 -gG_SEED=$s; done
 
 # AXI-P5: conv_engine_v1 through axi_ddr_master and the AXI model (data width from BOARD)
 for l in tiny_a tiny_b tiny_c tiny_d tiny_e; do run tb_conv_engine_axi -gG_LAYER=$l; done

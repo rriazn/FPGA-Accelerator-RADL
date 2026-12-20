@@ -23,6 +23,12 @@
 -- on a 64-bit bus a beat packer joins two beats to a word, for the fill and for the words from DDR
 -- a layer that the core cannot run (fy * fx > TAPS, in_lanes not 1 or 16) or whose in_base is not beat aligned ends at once
 -- with the error flag, without a read or a write
+-- Author: Roman Riazanov (16 lanes, task 4.3, docs/plans/lane-unroll.md): G_ARRAY = true (needs G_WIN) is v4
+-- the one core is conv_core_v4, 16 output lanes (144 MACs per clock); the weights come from weight_rom16, 144 bytes per
+-- word, and i_cfg.w_base is a word index into it (VERSION 3); the 16 results of a pixel leave through pixel_writer as one
+-- command of 64 bytes; G_FIFO_DEPTH is the depth of its fifo in pixels
+-- a layer that v4 cannot run ends at once with the error flag, without a read or a write: out_lanes not 16, out_base not
+-- 64 B aligned, b_base not 4 byte aligned, a weight word range or a bias range outside the ROMs (no check per term)
 library ieee;
 use ieee.numeric_std.all;
 use ieee.std_logic_1164.all;
@@ -38,7 +44,10 @@ entity conv_engine_v2 is
         G_B_WORDS : positive; -- B_ROM_WORDS
         G_XBUF : boolean := false; -- true: input buffer (input_buf), see above
         G_XBUF_BYTES : positive := 262144; -- input_buf capacity, a power of two; a larger input is read from DDR during the layer
-        G_WIN : boolean := false -- true: v3, the 3x3 window core, needs G_XBUF, see above
+        G_WIN : boolean := false; -- true: v3, the 3x3 window core, needs G_XBUF, see above
+        G_ARRAY : boolean := false; -- true: v4, 16 output lanes, needs G_WIN, see above
+        G_W16_INIT : string := ""; -- v4: path of w16_rom.mem
+        G_W16_WORDS : positive := 1 -- v4: W16_ROM_WORDS
     );
     port (
         i_clk, i_rst : in std_logic;
@@ -163,6 +172,12 @@ architecture rtl of conv_engine_v2 is
     signal s_win_rd_valid : std_logic := '0';
     signal s_win_addr : unsigned(AXI_ADDR_W-1 downto 0) := (others => '0');
     signal s_bad : std_logic; -- the core cannot run the latched layer
+    -- Author: Roman Riazanov (16 lanes): v4 weight words, pixel writer; s_wwords = ceil(k / 16) * c is a register of its own
+    signal s_w16_data : std_logic_vector(LANES * TAPS * ACT_W - 1 downto 0);
+    signal s_wwords : unsigned(31 downto 0) := (others => '0');
+    signal s_bad_rom : std_logic; -- the weight words or the biases of the latched layer are not all inside the ROMs
+    signal s_px_room, s_px_idle : std_logic := '1';
+    signal s_wr_idle : std_logic; -- no result waits and every write is answered
     signal s_w_top : unsigned(AXI_ADDR_W downto 0); -- highest weight address of a term, one bit more so that it cannot wrap
 
     -- result fifo and write side
@@ -192,6 +207,9 @@ begin
 
     assert G_XBUF or not G_WIN report "conv_engine_v2: G_WIN needs G_XBUF" severity failure;
     assert C_PACK = 1 or C_PACK = 2 report "conv_engine_v2: a word of input_buf must be one or two beats" severity failure;
+    assert G_WIN or not G_ARRAY report "conv_engine_v2: G_ARRAY needs G_WIN" severity failure;
+    assert not G_ARRAY or (G_W16_INIT'length > 0 and AXI_DATA_W <= LANES * ACC_W)
+        report "conv_engine_v2: G_ARRAY needs G_W16_INIT, and a pixel of 64 bytes must be at least one beat" severity failure;
 
     gen_core_v1 : if not G_WIN generate
     u_core : entity work.conv_core_v1
@@ -208,7 +226,7 @@ begin
     end generate gen_core_v1;
 
     -- Author: Olimjon Mirzayusupov (3x3 window)
-    gen_core_v3 : if G_WIN generate
+    gen_core_v3 : if G_WIN and not G_ARRAY generate
         signal s_rd_ready, s_rsp_valid : std_logic;
         signal s_buf_rsp : std_logic := '0';
         signal s_rsp_word : std_logic_vector(C_BUF_W-1 downto 0);
@@ -239,17 +257,78 @@ begin
         s_x_rd <= '0';
         s_x_addr <= (others => '0');
     end generate gen_core_v3;
+
+    -- Author: Roman Riazanov (16 lanes): v4, the same read port as v3; the results go to pixel_writer
+    gen_core_v4 : if G_ARRAY generate
+        signal s_rd_ready, s_rsp_valid : std_logic;
+        signal s_buf_rsp : std_logic := '0';
+        signal s_rsp_word : std_logic_vector(C_BUF_W-1 downto 0);
+        signal s_px_we : std_logic;
+        signal s_px_addr : unsigned(AXI_ADDR_W-1 downto 0);
+        signal s_px_data : std_logic_vector(LANES * ACC_W - 1 downto 0);
+        signal s_px_mask : std_logic_vector(LANES - 1 downto 0);
+    begin
+        u_core : entity work.conv_core_v4
+            port map (
+                i_clk => i_clk, i_rst => i_rst, i_ce => s_ce, i_cfg => s_core_cfg, i_start => s_core_start,
+                o_busy => s_core_busy, o_done => s_core_done, o_cycles => open,
+                o_term_valid => s_term_valid, o_w_addr => s_w_addr, i_w16_data => s_w16_data,
+                o_b_rd => s_b_rd, o_b_addr => s_b_addr, i_b_data => s_b_data,
+                i_src_ok => s_fill_done, o_rd_valid => s_win_rd_valid, i_rd_ready => s_rd_ready, o_rd_addr => s_win_addr,
+                i_rsp_valid => s_rsp_valid, i_rsp_word => s_rsp_word,
+                o_px_we => s_px_we, o_px_addr => s_px_addr, o_px_data => s_px_data, o_px_mask => s_px_mask
+            );
+        -- w and bias: the ROM samples the core's addresses at every ce edge and holds its output otherwise (BRAM contract)
+        u_rom16 : entity work.weight_rom16
+            generic map (G_W_INIT => G_W16_INIT, G_B_INIT => G_B_INIT, G_W_WORDS => G_W16_WORDS, G_B_WORDS => G_B_WORDS)
+            port map (
+                i_clk => i_clk, i_en => s_ce, i_w_addr => s_w_addr, i_b_addr => s_b_addr,
+                o_w_data => s_w16_data, o_b_data => s_b_data
+            );
+        u_pixels : entity work.pixel_writer
+            generic map (G_DEPTH => G_FIFO_DEPTH)
+            port map (
+                i_clk => i_clk, i_rst => i_rst,
+                i_px_we => s_px_we, i_px_addr => s_px_addr, i_px_data => s_px_data, i_px_mask => s_px_mask,
+                o_room => s_px_room, o_idle => s_px_idle,
+                o_cmd_valid => o_wr_cmd_valid, i_cmd_ready => i_wr_cmd_ready, o_cmd_addr => o_wr_cmd_addr,
+                o_cmd_len => o_wr_cmd_len,
+                o_wdata_valid => o_wr_data_valid, i_wdata_ready => i_wr_data_ready, o_wdata => o_wr_data,
+                o_wstrb => o_wr_strb, o_wlast => o_wr_last, i_wr_done => i_wr_done
+            );
+        s_buf_rd_en <= s_win_rd_valid;
+        s_buf_rd_addr <= s_win_addr;
+        process(i_clk)
+        begin
+            if rising_edge(i_clk) then
+                s_buf_rsp <= s_win_rd_valid and s_use_buf and not i_rst;
+            end if;
+        end process;
+        s_rd_ready <= i_rd_cmd_ready when s_win_ddr = '1' else '1';
+        s_rsp_valid <= s_word_valid when s_win_ddr = '1' else s_buf_rsp;
+        s_rsp_word <= s_word when s_win_ddr = '1' else s_buf_word;
+        s_x_rd <= '0';
+        s_x_addr <= (others => '0');
+        s_out_we <= '0';
+    end generate gen_core_v4;
     s_win_ddr <= '1' when G_WIN and s_use_buf = '0' else '0';
     s_bad <= '1' when G_WIN and (s_cfg_q.fy * s_cfg_q.fx > TAPS or (s_cfg_q.in_lanes /= 1 and s_cfg_q.in_lanes /= LANES)
-                                 or s_cfg_q.in_base(C_OFF_W-1 downto 0) /= 0) else '0';
+                                 or s_cfg_q.in_base(C_OFF_W-1 downto 0) /= 0
+                                 or (G_ARRAY and (s_cfg_q.out_lanes /= LANES or s_cfg_q.out_base(5 downto 0) /= 0
+                                                  or s_cfg_q.b_base(1 downto 0) /= 0))) else '0';
+    -- v4: the weight words and the biases of the whole layer lie inside the ROMs, sums one bit wider than the operands
+    s_bad_rom <= '1' when G_ARRAY and (resize(s_cfg_q.w_base, AXI_ADDR_W + 1) + resize(s_wwords, AXI_ADDR_W + 1) > G_W16_WORDS
+                                       or resize(s_cfg_q.b_base(AXI_ADDR_W-1 downto 2), AXI_ADDR_W + 1) + s_cfg_q.k > G_B_WORDS) else '0';
 
     -- w and bias: the ROM samples the core's addresses at every ce edge and holds its output otherwise (BRAM contract)
-    u_rom : entity work.weight_rom
-        generic map (G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS)
-        port map (
-            i_clk => i_clk, i_en => s_ce, i_w_addr => s_w_addr, i_b_addr => s_b_addr,
-            o_w_data => s_w_data, o_w9_data => s_w9_data, o_b_data => s_b_data
-        );
+    gen_rom_v2 : if not G_ARRAY generate
+        u_rom : entity work.weight_rom
+            generic map (G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS)
+            port map (
+                i_clk => i_clk, i_en => s_ce, i_w_addr => s_w_addr, i_b_addr => s_b_addr,
+                o_w_data => s_w_data, o_w9_data => s_w9_data, o_b_data => s_b_data
+            );
+    end generate gen_rom_v2;
 
     s_empty <= '1' when layer_empty(i_cfg) else '0';
     s_go <= i_start and not s_busy and not s_empty;
@@ -313,7 +392,9 @@ begin
     s_w_top <= resize(s_w_addr, AXI_ADDR_W + 1) + (s_cfg_q.fy * s_cfg_q.fx - 1) when G_WIN else resize(s_w_addr, AXI_ADDR_W + 1);
 
     -- Up to 2 results are in flight (one strobe now, one from this ce), so 3 free places are kept in reserve
-    s_fifo_ok <= '1' when s_f_cnt <= G_FIFO_DEPTH - 3 else '0';
+    -- Author: Roman Riazanov (16 lanes): v4 gets the same reserve from pixel_writer, in pixels
+    s_fifo_ok <= s_px_room when G_ARRAY else '1' when s_f_cnt <= G_FIFO_DEPTH - 3 else '0';
+    s_wr_idle <= s_px_idle when G_ARRAY else '1' when s_f_cnt = 0 and s_open = 0 else '0';
 
     -- the core only moves when the data of its term is here (R_GO), when the term needs no read (padding) or while it
     -- has no term (idle, flush)
@@ -333,31 +414,34 @@ begin
                     resize(s_fill_n - 1, 8) when s_use_buf = '1' else (others => '0');
     o_rd_rsp_ready <= '1' when G_WIN or s_use_buf = '1' or s_rstate = R_X_RSP else '0';
 
+    -- Author: Roman Riazanov (16 lanes): v4 has pixel_writer here
+    gen_wr_single : if not G_ARRAY generate
     -- write command and data, the int32 goes to its lane of the beat
-    o_wr_cmd_valid <= '1' when s_wstate = W_SEND and s_aw_sent = '0' else '0';
-    o_wr_cmd_addr <= align(s_wr_addr);
-    o_wr_cmd_len <= (others => '0');
-    o_wr_data_valid <= '1' when s_wstate = W_SEND and s_w_sent = '0' else '0';
-    o_wr_last <= '1';
+        o_wr_cmd_valid <= '1' when s_wstate = W_SEND and s_aw_sent = '0' else '0';
+        o_wr_cmd_addr <= align(s_wr_addr);
+        o_wr_cmd_len <= (others => '0');
+        o_wr_data_valid <= '1' when s_wstate = W_SEND and s_w_sent = '0' else '0';
+        o_wr_last <= '1';
 
-    process(s_wr_addr, s_wr_data)
-        variable v_lane : natural;
-        variable v_data : std_logic_vector(AXI_DATA_W-1 downto 0);
-        variable v_strb : std_logic_vector(C_BEAT_BYTES-1 downto 0);
-    begin
-        v_lane := to_integer(s_wr_addr(C_OFF_W-1 downto 2));
-        v_data := (others => '0');
-        v_strb := (others => '0');
-        -- constant slice bounds, a variable bounded slice stops GHDL synthesis
-        for i in 0 to C_BEAT_BYTES / 4 - 1 loop
-            if i = v_lane then
-                v_data(32 * i + 31 downto 32 * i) := std_logic_vector(s_wr_data);
-                v_strb(4 * i + 3 downto 4 * i) := "1111";
-            end if;
-        end loop;
-        o_wr_data <= v_data;
-        o_wr_strb <= v_strb;
-    end process;
+        process(s_wr_addr, s_wr_data)
+            variable v_lane : natural;
+            variable v_data : std_logic_vector(AXI_DATA_W-1 downto 0);
+            variable v_strb : std_logic_vector(C_BEAT_BYTES-1 downto 0);
+        begin
+            v_lane := to_integer(s_wr_addr(C_OFF_W-1 downto 2));
+            v_data := (others => '0');
+            v_strb := (others => '0');
+            -- constant slice bounds, a variable bounded slice stops GHDL synthesis
+            for i in 0 to C_BEAT_BYTES / 4 - 1 loop
+                if i = v_lane then
+                    v_data(32 * i + 31 downto 32 * i) := std_logic_vector(s_wr_data);
+                    v_strb(4 * i + 3 downto 4 * i) := "1111";
+                end if;
+            end loop;
+            o_wr_data <= v_data;
+            o_wr_strb <= v_strb;
+        end process;
+    end generate gen_wr_single;
 
     process(i_clk)
         variable v_push, v_pop, v_aw_hs, v_w_hs : boolean;
@@ -406,6 +490,8 @@ begin
                         end if;
                     when X_HW =>
                         s_hw <= to_unsigned(s_cfg_q.h, 16) * to_unsigned(s_cfg_q.w, 16);
+                        -- Author: Roman Riazanov (16 lanes): weight words of the layer, checked in the next state
+                        s_wwords <= to_unsigned((s_cfg_q.k + LANES - 1) / LANES, 16) * to_unsigned(s_cfg_q.c, 16);
                         s_xstate <= X_HWL;
                         if s_bad = '1' then
                             -- Author: Olimjon Mirzayusupov (3x3 window): nothing starts, the layer ends as if the core were done
@@ -418,6 +504,12 @@ begin
                         s_bytes <= (others => '0');
                         s_rem <= s_cfg_q.c;
                         s_xstate <= X_SUM;
+                        if s_bad_rom = '1' then
+                            -- Author: Roman Riazanov (16 lanes): as in X_HW, nothing starts, the layer ends with the error flag
+                            s_err <= '1';
+                            s_core_done_seen <= '1';
+                            s_xstate <= X_RUN;
+                        end if;
                     when X_SUM =>
                         -- one channel block per clock, no division; stops early once the size is too big
                         if s_rem > 0 and s_bytes <= G_XBUF_BYTES then
@@ -469,60 +561,62 @@ begin
             end if;
 
             -- write side: results of the core into the fifo, from there to the master, without waiting for the responses
-            v_push := s_out_we = '1';
-            v_pop := false;
-            v_aw_hs := i_wr_cmd_ready = '1' and s_aw_sent = '0';
-            v_w_hs := i_wr_data_ready = '1' and s_w_sent = '0';
-            case s_wstate is
-                when W_IDLE =>
-                    if s_f_cnt > 0 and s_open < C_MAX_OPEN then
-                        s_wr_addr <= s_f_addr(s_f_rp);
-                        s_wr_data <= s_f_data(s_f_rp);
-                        v_pop := true;
-                        s_aw_sent <= '0';
-                        s_w_sent <= '0';
-                        s_wstate <= W_SEND;
-                    end if;
-                when W_SEND =>
-                    if v_aw_hs then
-                        s_aw_sent <= '1';
-                    end if;
-                    if v_w_hs then
-                        s_w_sent <= '1';
-                    end if;
-                    if (s_aw_sent = '1' or v_aw_hs) and (s_w_sent = '1' or v_w_hs) then
-                        s_wstate <= W_IDLE;
-                    end if;
-            end case;
-            if i_wr_done = '1' then
-                assert s_open > 0 report "conv_engine_v2: write response without a write" severity failure;
-                if i_wr_error = '1' then
-                    s_err <= '1';
+            if not G_ARRAY then
+                v_push := s_out_we = '1';
+                v_pop := false;
+                v_aw_hs := i_wr_cmd_ready = '1' and s_aw_sent = '0';
+                v_w_hs := i_wr_data_ready = '1' and s_w_sent = '0';
+                case s_wstate is
+                    when W_IDLE =>
+                        if s_f_cnt > 0 and s_open < C_MAX_OPEN then
+                            s_wr_addr <= s_f_addr(s_f_rp);
+                            s_wr_data <= s_f_data(s_f_rp);
+                            v_pop := true;
+                            s_aw_sent <= '0';
+                            s_w_sent <= '0';
+                            s_wstate <= W_SEND;
+                        end if;
+                    when W_SEND =>
+                        if v_aw_hs then
+                            s_aw_sent <= '1';
+                        end if;
+                        if v_w_hs then
+                            s_w_sent <= '1';
+                        end if;
+                        if (s_aw_sent = '1' or v_aw_hs) and (s_w_sent = '1' or v_w_hs) then
+                            s_wstate <= W_IDLE;
+                        end if;
+                end case;
+                if i_wr_done = '1' then
+                    assert s_open > 0 report "conv_engine_v2: write response without a write" severity failure;
+                end if;
+                if v_pop and i_wr_done = '0' then
+                    s_open <= s_open + 1;
+                elsif not v_pop and i_wr_done = '1' then
+                    s_open <= s_open - 1;
+                end if;
+
+                assert not (v_push and s_f_cnt = G_FIFO_DEPTH and not v_pop) report "result fifo overflow" severity failure;
+                if v_push then
+                    s_f_addr(s_f_wp) <= s_out_addr;
+                    s_f_data(s_f_wp) <= s_out_data;
+                    s_f_wp <= (s_f_wp + 1) mod G_FIFO_DEPTH;
+                end if;
+                if v_pop then
+                    s_f_rp <= (s_f_rp + 1) mod G_FIFO_DEPTH;
+                end if;
+                if v_push and not v_pop then
+                    s_f_cnt <= s_f_cnt + 1;
+                elsif v_pop and not v_push then
+                    s_f_cnt <= s_f_cnt - 1;
                 end if;
             end if;
-            if v_pop and i_wr_done = '0' then
-                s_open <= s_open + 1;
-            elsif not v_pop and i_wr_done = '1' then
-                s_open <= s_open - 1;
-            end if;
-
-            assert not (v_push and s_f_cnt = G_FIFO_DEPTH and not v_pop) report "result fifo overflow" severity failure;
-            if v_push then
-                s_f_addr(s_f_wp) <= s_out_addr;
-                s_f_data(s_f_wp) <= s_out_data;
-                s_f_wp <= (s_f_wp + 1) mod G_FIFO_DEPTH;
-            end if;
-            if v_pop then
-                s_f_rp <= (s_f_rp + 1) mod G_FIFO_DEPTH;
-            end if;
-            if v_push and not v_pop then
-                s_f_cnt <= s_f_cnt + 1;
-            elsif v_pop and not v_push then
-                s_f_cnt <= s_f_cnt - 1;
+            if i_wr_done = '1' and i_wr_error = '1' then
+                s_err <= '1';
             end if;
 
             -- ROM offsets outside the image (or a misaligned bias offset) at a term the core takes, the ROM reads 0 there
-            if s_ce = '1' and s_term_valid = '1' then
+            if s_ce = '1' and s_term_valid = '1' and not G_ARRAY then
                 if s_w_top >= G_W_BYTES
                    or (s_b_rd = '1' and (s_b_addr(1 downto 0) /= "00" or s_b_addr >= 4 * G_B_WORDS)) then
                     s_err <= '1';
@@ -547,7 +641,7 @@ begin
                 if s_core_done = '1' then
                     s_core_done_seen <= '1';
                 end if;
-                if s_core_done_seen = '1' and s_f_cnt = 0 and s_open = 0 then
+                if s_core_done_seen = '1' and s_wr_idle = '1' then
                     s_busy <= '0';
                     s_core_done_seen <= '0';
                     o_done <= '1';

@@ -7,6 +7,8 @@
 -- if the widths do not match BOARD in camus_pkg the instance below fails at elaboration, it never mismatches silently
 -- the engine is v2 (weights and bias in ROM): the ROM sizes come from the generated quant_pkg (build/export/quant_pkg.vhd)
 -- and w_rom.mem and b_rom.mem must be found by the synthesis tool; for the DDR version G_ENGINE => 1 and drop the others
+-- Author: Roman Riazanov (16 lanes, task 4.3): the engine is v4 (VERSION 3), w16_rom.mem must be found as well; set G_ARRAY to false
+-- (and drop the two G_W16 generics) for v3
 library ieee;
 use ieee.std_logic_1164.all;
 
@@ -90,7 +92,11 @@ begin
             G_B_WORDS => B_ROM_WORDS,
             -- Author: Olimjon Mirzayusupov: v3 (9 MACs per clock); v2: both false, 4.1: G_XBUF true and G_WIN false
             G_XBUF => true,
-            G_WIN => true
+            G_WIN => true,
+            -- Author: Roman Riazanov (16 lanes, task 4.3): v4, 16 output lanes; v3: G_ARRAY false
+            G_ARRAY => true,
+            G_W16_INIT => "w16_rom.mem",
+            G_W16_WORDS => W16_ROM_WORDS
         )
         port map (
             aclk => aclk, aresetn => aresetn,

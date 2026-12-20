@@ -13,6 +13,8 @@
 -- against the HP port latency
 -- Author: Olimjon Mirzayusupov (3x3 window): G_WIN makes it v3 (task 4.2, docs/plans/window-unroll.md); VERSION stays 2, it
 -- says where the weights are
+-- Author: Roman Riazanov (16 lanes, task 4.3): G_ARRAY makes it v4 (conv_core_v4 in conv_engine_v2, needs G_WIN); VERSION
+-- reads 3: W_BASE is a word index into w16_rom.mem (G_W16_INIT), B_BASE a byte offset into b_rom.mem
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -32,6 +34,9 @@ entity conv_accel_top is
         G_XBUF : boolean := false; -- v2: input buffer, ignored for v1
         G_XBUF_BYTES : positive := 262144; -- v2: input buffer capacity, a power of two
         G_WIN : boolean := false; -- v3: 9 MACs per clock (conv_core_v3 in conv_engine_v2), needs G_XBUF
+        G_ARRAY : boolean := false; -- v4: 16 output lanes, 144 MACs per clock (conv_core_v4), needs G_WIN, VERSION 3
+        G_W16_INIT : string := ""; -- v4: path of w16_rom.mem
+        G_W16_WORDS : positive := 1; -- v4: W16_ROM_WORDS
         G_RD_FIFO_BEATS : positive := 128 -- read response fifo of the master, also its credit pool
     );
     port (
@@ -101,6 +106,15 @@ entity conv_accel_top is
 end entity conv_accel_top;
 
 architecture rtl of conv_accel_top is
+    -- value of the VERSION register: 0 weights in DDR, 2 in ROM (bytes), 3 in ROM for 16 lanes (words)
+    function version return natural is
+    begin
+        if G_ARRAY then
+            return 3;
+        end if;
+        return 2 * (G_ENGINE - 1);
+    end function version;
+
     signal s_rst : std_logic;
 
     -- axi_lite_regs <-> engine
@@ -124,7 +138,7 @@ begin
     s_rst <= not aresetn;
 
     u_regs : entity work.axi_lite_regs
-        generic map (G_ADDR_W => G_LITE_ADDR_W, G_VERSION => 2 * (G_ENGINE - 1))
+        generic map (G_ADDR_W => G_LITE_ADDR_W, G_VERSION => version)
         port map (
             i_clk => aclk, i_rst => s_rst,
             s_axi_awaddr => s_axi_awaddr, s_axi_awvalid => s_axi_awvalid, s_axi_awready => s_axi_awready,
@@ -161,7 +175,8 @@ begin
             generic map (
                 G_FIFO_DEPTH => G_FIFO_DEPTH,
                 G_W_INIT => G_W_INIT, G_B_INIT => G_B_INIT, G_W_BYTES => G_W_BYTES, G_B_WORDS => G_B_WORDS,
-                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN
+                G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN,
+                G_ARRAY => G_ARRAY, G_W16_INIT => G_W16_INIT, G_W16_WORDS => G_W16_WORDS
             )
             port map (
                 i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,

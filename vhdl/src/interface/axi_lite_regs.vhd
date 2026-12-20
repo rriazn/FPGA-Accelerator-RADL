@@ -2,7 +2,8 @@
 -- axi_lite_regs: AXI4-Lite slave holding the layer registers, register map in docs/plans/axi-interfaces.md
 -- byte offsets: 00 CTRL, 04 STATUS, 08 C, 0C K, 10 H, 14 W, 18 FY, 1C FX, 20 STRIDE, 24 PAD,
 -- 28 IN_LANES, 2C OUT_LANES, 30 IN_BASE, 34 W_BASE, 38 B_BASE, 3C OUT_BASE, 40 CYCLES (read only),
--- 44 VERSION (read only, G_VERSION: 0 = weights and bias in DDR, 2 = in on-chip ROMs, W_BASE and B_BASE are ROM offsets)
+-- 44 VERSION (read only, G_VERSION: 0 = weights and bias in DDR, 2 = in on-chip ROMs, W_BASE and B_BASE are ROM byte offsets,
+-- 3 = in on-chip ROMs for 16 lanes, W_BASE is a word index into w16_rom.mem, B_BASE a byte offset)
 -- offsets 48 to 7F are reserved, 80 and up is for the fused requant registers of step 4.6
 -- CTRL (write only, reads 0): bit 0 start, bit 1 soft reset (wins over start), takes effect when wstrb(0) is set
 -- STATUS (read only): bit 0 busy, bit 1 done, bit 2 error

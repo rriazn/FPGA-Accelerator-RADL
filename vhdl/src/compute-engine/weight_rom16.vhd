@@ -48,13 +48,15 @@ architecture rtl of weight_rom16 is
     -- init loops stay under the 65536 iteration limit of Vivado synthesis
     constant C_CHUNK : positive := 4096;
 
-    -- the 72 bits of one lane of every word
-    impure function init_w(lane : natural) return t_w_rom is
+    -- the file is read once into all words, the lanes take their 72 bits from there (16 reads of 1152 bit lines are slow)
+    type t_w_all is array (0 to G_W_WORDS - 1) of std_logic_vector(LANES * C_LANE_W - 1 downto 0);
+
+    impure function init_w_all return t_w_all is
         file f : text;
         variable v_st : file_open_status;
         variable v_l : line;
         variable v_v : std_logic_vector(LANES * C_LANE_W - 1 downto 0);
-        variable v_rom : t_w_rom := (others => (others => '0'));
+        variable v_rom : t_w_all := (others => (others => '0'));
         variable v_i : natural;
     begin
         file_open(v_st, f, G_W_INIT, read_mode);
@@ -67,13 +69,25 @@ architecture rtl of weight_rom16 is
                         & integer'image(G_W_WORDS) & " lines" severity failure;
                     readline(f, v_l);
                     hread(v_l, v_v);
-                    v_rom(v_i) := v_v(C_LANE_W * lane + C_LANE_W - 1 downto C_LANE_W * lane);
+                    v_rom(v_i) := v_v;
                 end if;
             end loop;
         end loop;
         assert endfile(f) report "weight_rom16: " & G_W_INIT & " has more than "
             & integer'image(G_W_WORDS) & " lines" severity failure;
         file_close(f);
+        return v_rom;
+    end function init_w_all;
+
+    constant C_W_ALL : t_w_all := init_w_all;
+
+    -- the 72 bits of one lane of every word
+    function init_w(lane : natural) return t_w_rom is
+        variable v_rom : t_w_rom := (others => (others => '0'));
+    begin
+        for i in 0 to G_W_WORDS - 1 loop
+            v_rom(i) := C_W_ALL(i)(C_LANE_W * lane + C_LANE_W - 1 downto C_LANE_W * lane);
+        end loop;
         return v_rom;
     end function init_w;
 

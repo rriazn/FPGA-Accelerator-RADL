@@ -8,6 +8,10 @@
 -- 4.1 run them; every version must refuse a size of 0 and a kernel larger than the padded input (zero_c to flat_x, only with
 -- G_GOLDEN = false), one_px has a kernel exactly as large and must run
 -- a small G_XBUF_BYTES makes layers from DDR and layers from the buffer follow each other
+-- Author: Roman Riazanov (G_ARRAY, task 4.3): G_ARRAY = true (with G_XBUF and G_WIN) runs v4 with a list of layers that has
+-- out_lanes 16 layers, c1k20 (two k blocks) among them, and refused ones in between: out_lanes 1 (tiny_c), a 5x5 kernel
+-- (tiny_f), an input base that is not beat aligned, a size of 0 (zero_k); W_BASE is a word index into w16_rom.mem, the
+-- writes are one burst of 64 bytes per pixel
 -- checks per layer: o_error only for a refused layer, which must also leave the bus alone; every result word, nothing else
 -- written; one write per result; the input beats are those of the buffer fill exactly when the layer fits the buffer
 -- run from vhdl/ (GHDL, VHDL-2008, the LLVM/GCC backend needs -e): file list as in tb_conv_engine_axi, then
@@ -34,6 +38,7 @@ entity tb_layer_sequence is
         G_XBUF : boolean := false;
         G_XBUF_BYTES : positive := 262144;
         G_WIN : boolean := false;
+        G_ARRAY : boolean := false; -- v4: 16 output lanes
         G_RD_LAT_MAX : natural := 3; -- model read latency, 0 to this many extra clocks
         G_WR_LAT_MAX : natural := 3; -- model write response latency
         G_READY_PCT : natural := 70; -- model AR/AW/W ready chance in percent
@@ -85,10 +90,25 @@ architecture sim of tb_layer_sequence is
         elsif name = "flat_y" then return (2, 1, 1, 5, 3, 3, 1, 0, 1, 16, false, 0, 0);
         elsif name = "flat_x" then return (2, 1, 5, 1, 3, 3, 1, 0, 1, 16, false, 0, 0);
         elsif name = "one_px" then return (2, 1, 1, 1, 3, 3, 1, 1, 1, 16, false, 50001, 4 * 50);
+        elsif name = "c1k20 " then return (20, 1, 6, 6, 3, 3, 1, 1, 1, 16, false, 60001, 4 * 60);
         end if;
         report "unknown layer " & name severity failure;
         return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, 0, 0);
     end function get_shape;
+
+    -- Author: Roman Riazanov (G_ARRAY): word index of a small layer in w16_rom.mem, tiny_b ends on the last word
+    function w16_off(name : string) return natural is
+    begin
+        if name = "tiny_a" then return 0;
+        elsif name = "tiny_b" then return W16_ROM_WORDS - 40;
+        elsif name = "tiny_f" then return 100;
+        elsif name = "tiny_g" then return 200;
+        elsif name = "tiny_h" then return 300;
+        elsif name = "c1k20 " then return 400;
+        elsif name = "one_px" then return 500;
+        end if;
+        return 0; -- refused, the offset does not matter
+    end function w16_off;
 
     type step_t is record
         name : string(1 to 6);
@@ -105,8 +125,13 @@ architecture sim of tb_layer_sequence is
         constant C_GOLDEN : step_vec := (
             ("stem  ", 0), ("tiny_f", 0), ("b1c1  ", 0), ("b2sc  ", 0), ("tiny_b", 3), ("b1c2  ", 0), ("b2c1  ", 0),
             ("tiny_g", 0), ("b2c2  ", 0), ("b3sc  ", 0), ("b3c1  ", 0), ("tiny_c", 0), ("b3c2  ", 0), ("stem  ", 0));
+        constant C_ARRAY : step_vec := (
+            ("tiny_b", 0), ("tiny_a", 0), ("tiny_c", 0), ("c1k20 ", 0), ("tiny_h", 0), ("tiny_b", 3), ("tiny_f", 0), ("one_px", 0),
+            ("tiny_a", 8), ("tiny_b", 0), ("zero_k", 0), ("c1k20 ", 0), ("tiny_a", 0), ("tiny_b", 0));
     begin
-        if G_GOLDEN then
+        if G_ARRAY and not G_GOLDEN then
+            return C_ARRAY;
+        elsif G_GOLDEN then
             return C_GOLDEN;
         end if;
         return C_SMALL;
@@ -157,7 +182,8 @@ begin
             G_FIFO_DEPTH => 8,
             G_W_INIT => G_EXPORT & "/w_rom.mem", G_B_INIT => G_EXPORT & "/b_rom.mem",
             G_W_BYTES => W_ROM_BYTES, G_B_WORDS => B_ROM_WORDS,
-            G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN
+            G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN,
+            G_ARRAY => G_ARRAY, G_W16_INIT => G_EXPORT & "/w16_rom.mem", G_W16_WORDS => W16_ROM_WORDS
         )
         port map (
             i_clk => s_clk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
@@ -245,6 +271,15 @@ begin
         type bool_mem is array (0 to C_WORDS - 1) of boolean;
         constant C_W_IMG : i8_vec := read_i8_mem(G_EXPORT & "/w_rom.mem", W_ROM_BYTES);
         constant C_B_IMG : i32_vec := read_i32_mem(G_EXPORT & "/b_rom.mem", B_ROM_WORDS);
+        -- Author: Roman Riazanov (G_ARRAY): the 16 lane image of v4, a dummy word otherwise
+        impure function img_w16 return w16_vec is
+        begin
+            if G_ARRAY then
+                return read_w16_mem(G_EXPORT & "/w16_rom.mem", W16_ROM_WORDS);
+            end if;
+            return (0 => (others => '0'));
+        end function img_w16;
+        constant C_W16_IMG : w16_vec := img_w16;
         variable v_x : i8_mem;
         variable v_exp : i32_mem;
         variable v_valid : bool_mem; -- this word is a result
@@ -252,7 +287,7 @@ begin
         variable v_errors, v_total : natural := 0;
         variable v_sh : shape_t;
         variable v_name : string(1 to 6);
-        variable v_oh, v_ow, v_outs, v_words, v_bytes, v_w, v_b : natural;
+        variable v_oh, v_ow, v_outs, v_writes, v_words, v_bytes, v_w, v_b : natural;
         variable v_empty, v_aligned, v_bad, v_buf : boolean;
         variable v_ar0, v_aw0, v_r0, v_beats, v_fill, v_clocks : natural;
         variable v_word : std_logic_vector(31 downto 0);
@@ -291,6 +326,20 @@ begin
         end procedure load;
 
         -- random input and the reference convolution of a small layer, weights and bias from the ROM image
+        -- one weight of the kernel [k][c][fy][fx] at the ROM offset v_w: a byte of the image, or with G_ARRAY lane k mod 16 of the
+        -- word v_w + k / 16 * C + c
+        impure function weight(k, c, fy, fx : natural) return integer is
+            variable v_w16 : std_logic_vector(LANES * TAPS * ACT_W - 1 downto 0);
+            variable v_pos : natural;
+        begin
+            if G_ARRAY then
+                v_w16 := C_W16_IMG(v_w + (k / LANES) * v_sh.c + c);
+                v_pos := TAPS * (k mod LANES) + fy * v_sh.fx + fx;
+                return to_integer(signed(v_w16(8 * v_pos + 7 downto 8 * v_pos)));
+            end if;
+            return to_integer(C_W_IMG(v_w + ((k * v_sh.c + c) * v_sh.fy + fy) * v_sh.fx + fx));
+        end function weight;
+
         procedure make_data is
             variable v_acc, v_iy, v_ix : integer;
             variable v_r : real;
@@ -310,7 +359,7 @@ begin
                                     v_ix := ox * v_sh.stride + fx - v_sh.pad;
                                     if v_iy >= 0 and v_iy < v_sh.h and v_ix >= 0 and v_ix < v_sh.w then
                                         v_acc := v_acc + to_integer(v_x(elem_addr(c, v_iy, v_ix, v_sh.h, v_sh.w, v_sh.inl)))
-                                            * to_integer(C_W_IMG(v_w + ((k * v_sh.c + c) * v_sh.fy + fy) * v_sh.fx + fx));
+                                            * weight(k, c, fy, fx);
                                     end if;
                                 end loop;
                             end loop;
@@ -340,21 +389,32 @@ begin
                 v_ow := out_dim(v_sh.w, v_sh.fx, v_sh.stride, v_sh.pad);
             end if;
             v_outs := v_sh.k * v_oh * v_ow;
+            v_writes := v_outs;
+            if G_ARRAY then
+                v_writes := (v_sh.k + LANES - 1) / LANES * v_oh * v_ow; -- one burst per pixel
+            end if;
             v_words := (v_sh.k + v_sh.outl - 1) / v_sh.outl * v_oh * v_ow * v_sh.outl;
             v_bytes := (v_sh.c + v_sh.inl - 1) / v_sh.inl * v_sh.h * v_sh.w * v_sh.inl;
             assert v_words + C_MARGIN <= C_WORDS and v_bytes + C_STEPS(n).off <= C_REGION
                 report v_name & " does not fit the memory model" severity failure;
             v_aligned := C_STEPS(n).off mod C_BEAT = 0;
-            v_bad := v_empty or (G_WIN and (v_sh.fy * v_sh.fx > TAPS or (v_sh.inl /= 1 and v_sh.inl /= LANES) or not v_aligned));
+            v_bad := v_empty or (G_WIN and (v_sh.fy * v_sh.fx > TAPS or (v_sh.inl /= 1 and v_sh.inl /= LANES) or not v_aligned))
+                     or (G_ARRAY and v_sh.outl /= LANES);
             v_buf := G_XBUF and v_bytes <= G_XBUF_BYTES and v_aligned and not v_bad;
 
             -- data
             v_valid := (others => false);
             v_w := v_sh.w_off;
             v_b := v_sh.b_off;
+            if G_ARRAY then
+                v_w := w16_off(v_name);
+            end if;
             if v_sh.golden then
                 -- the golden names have 4 characters
                 rom_map_lookup(G_EXPORT & "/rom_map.txt", v_name(1 to 4), v_w, v_b);
+                if G_ARRAY then
+                    rom_map_lookup16(G_EXPORT & "/rom_map.txt", v_name(1 to 4), v_w);
+                end if;
                 load(G_EXPORT & "/golden/" & G_FRAME & "/" & v_name(1 to 4) & "_in.mem", 2, v_bytes, true);
                 load(G_EXPORT & "/golden/" & G_FRAME & "/" & v_name(1 to 4) & "_acc.mem", 8, v_outs, false);
             else
@@ -399,7 +459,7 @@ begin
             if v_bad then
                 check(axi_stats.get(ST_AR) = v_ar0 and axi_stats.get(ST_AW) = v_aw0, "a refused layer used the bus");
             else
-                check(axi_stats.get(ST_AW) - v_aw0 = v_outs, integer'image(axi_stats.get(ST_AW) - v_aw0) & " writes, expected " & integer'image(v_outs));
+                check(axi_stats.get(ST_AW) - v_aw0 = v_writes, integer'image(axi_stats.get(ST_AW) - v_aw0) & " writes, expected " & integer'image(v_writes));
                 -- v3 fills whole 128-bit words
                 if G_WIN then
                     v_fill := (v_bytes + LANES - 1) / LANES * (LANES / C_BEAT);

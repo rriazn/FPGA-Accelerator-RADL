@@ -4,11 +4,13 @@
  * the ARM side; with --regs and --mem it runs on the board (board_platform.h)
  * the run fails if any logit differs from test_logits.bin, like camus_naive
  *
- * camus_accel <export_dir> [frames] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir>]
+ * camus_accel <export_dir> [frames] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir> | --sim-rom16 <export_dir>]
  * frames = use only the first N test frames (default all)
  * --regs = physical address of the AXI-Lite registers, --mem = reserved DDR range for the DMA buffers
  * --sim-rom = the stand-in as the VERSION 2 accelerator (weights in ROM)
+ * --sim-rom16 = the stand-in as the VERSION 3 accelerator (16 lanes, weights in ROM as 144 byte words)
  * VERSION 2 (read from the accelerator): no weight upload, W_BASE and B_BASE are the offsets of rom_map.txt
+ * VERSION 3 the same, W_BASE is the word index w16_off of rom_map.txt
  *
  * activations stay in the blocked layout [C/16][H][W][16] between the layers, which is correct because requant, ReLU
  * and the residual add are elementwise, only the global pool needs the index mapping; the raw frame is lanes = 1
@@ -38,7 +40,7 @@ typedef struct {
     int8_t *w;
     int32_t *b;
     dma_buf_t dw, db; /* weights and bias in DMA memory, only for the layers the accelerator runs (VERSION 0) */
-    uint32_t w_off, b_off; /* ROM offsets of the layer (VERSION 2) */
+    uint32_t w_off, b_off; /* ROM offsets of the layer (VERSION 2 and 3, W_BASE is a word index in VERSION 3) */
 } layer_t;
 
 typedef struct {
@@ -131,11 +133,12 @@ static void upload(const platform_t *p, layer_t *l) {
     dma_copy(l->db.virt, l->b, l->db.size);
 }
 
-/* VERSION 2: the weights are in the ROM, take the offsets of the layer from rom_map.txt */
-static void rom_offsets(const char *dir, layer_t *l) {
-    uint32_t w_bytes;
-    if (rom_map_lookup(dir, l->name, &l->w_off, &w_bytes, &l->b_off)) die("layer missing in rom_map.txt:", l->name);
+/* VERSION 2 and 3: the weights are in the ROM, take the offsets of the layer from rom_map.txt */
+static void rom_offsets(const char *dir, layer_t *l, int version) {
+    uint32_t w_bytes, w16_off = 0;
+    if (rom_map_lookup(dir, l->name, &l->w_off, &w_bytes, &l->b_off, version == ACCEL_VERSION_ROM16 ? &w16_off : NULL)) die("layer missing in rom_map.txt:", l->name);
     if (w_bytes != (uint32_t)l->K * l->C * l->FY * l->FX) die("rom_map.txt and layers.txt differ on", l->name);
+    if (version == ACCEL_VERSION_ROM16) l->w_off = w16_off;
 }
 
 static int32_t requant(int32_t acc, int32_t m0, int shift) {
@@ -148,7 +151,7 @@ static int8_t relu8(int32_t v) { return v < 0 ? 0 : v > 127 ? 127 : (int8_t)v; }
 static void conv(const platform_t *p, const layer_t *l, const dma_buf_t *in, int in_lanes, int H, int W,
                  const dma_buf_t *out, int *OH, int *OW) {
     if (l->C % in_lanes || l->K % ACCEL_LANES) die("padded channels are not supported:", l->name);
-    int rom = !l->dw.virt; /* not uploaded: VERSION 2 */
+    int rom = !l->dw.virt; /* not uploaded: VERSION 2 or 3 */
     accel_layer_t a = {l->C, l->K, H, W, l->FY, l->FX, l->stride, l->pad, in_lanes, ACCEL_LANES, in,
                        rom ? NULL : &l->dw, rom ? NULL : &l->db, out, l->w_off, l->b_off};
     uint32_t cycles;
@@ -215,7 +218,7 @@ int main(int argc, char **argv) {
     const char *backend;
     platform_t p = platform_open(&argc, argv, &backend);
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <export_dir> [frames] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir>]\n", argv[0]);
+        fprintf(stderr, "usage: %s <export_dir> [frames] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir> | --sim-rom16 <export_dir>]\n", argv[0]);
         return 2;
     }
     const char *dir = argv[1];
@@ -241,10 +244,10 @@ int main(int argc, char **argv) {
     }
 
     int version = accel_version(&p);
-    if (version != ACCEL_VERSION_DDR && version != ACCEL_VERSION_ROM) die("unknown accelerator VERSION", "(not 0 or 2)");
+    if (version != ACCEL_VERSION_DDR && version != ACCEL_VERSION_ROM && version != ACCEL_VERSION_ROM16) die("unknown accelerator VERSION", "(not 0, 2 or 3)");
     for (int i = 0; i < nl; i++)
         if (L[i].K && strcmp(L[i].name, "fc")) {
-            if (version == ACCEL_VERSION_ROM) rom_offsets(dir, &L[i]);
+            if (version != ACCEL_VERSION_DDR) rom_offsets(dir, &L[i], version);
             else upload(&p, &L[i]);
         }
     work_t work = {0};

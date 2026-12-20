@@ -1,13 +1,14 @@
 /* Runs one conv layer of ResNet-8 on the accelerator and compares the int32 accumulators with the golden vectors
  *
- * accel_golden <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir>]
+ * accel_golden <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir> | --sim-rom16 <export_dir>]
  * layer = stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc, frame = golden frame directory (default f000)
  * without options it runs on the stand-in (accel_sim.c), which also checks the golden files against the layouts
  * --sim-rom = the stand-in as the VERSION 2 accelerator (weights in ROM)
+ * --sim-rom16 = the stand-in as the VERSION 3 accelerator (16 lanes, weights in ROM as 144 byte words)
  *
  * reads <export_dir>/layers.txt, <layer>_w.mem, <layer>_b.mem and <export_dir>/golden/<frame>/<layer>_in.mem and
  * <layer>_acc.mem, the same files the VHDL testbenches use (hardware layout: input blocked with 16 lanes, lanes = 1 for the stem)
- * VERSION 2 (read from the accelerator): the weights are not read or uploaded, the offsets come from rom_map.txt
+ * VERSION 2 (read from the accelerator): the weights are not read or uploaded, the offsets come from rom_map.txt, in VERSION 3 W_BASE is the word index w16_off
  * the golden directory is not part of the board package (make package), copy golden/<frame> to the board by hand
  * exit code 1 if any accumulator differs, 2 on bad input
  */
@@ -56,7 +57,7 @@ int main(int argc, char **argv) {
     const char *backend;
     platform_t p = platform_open(&argc, argv, &backend);
     if (argc < 3 || argc > 4) {
-        fprintf(stderr, "usage: %s <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir>]\n", argv[0]);
+        fprintf(stderr, "usage: %s <export_dir> <layer> [frame] [--regs <addr> --mem <addr>:<size> | --sim-rom <export_dir> | --sim-rom16 <export_dir>]\n", argv[0]);
         return 2;
     }
     const char *dir = argv[1], *layer = argv[2], *frame = argc > 3 ? argv[3] : "f000";
@@ -88,12 +89,13 @@ int main(int argc, char **argv) {
     size_t n_in = (size_t)C * H * W, n_w = (size_t)K * C * FY * FX, n_out = (size_t)K * OH * OW;
 
     int version = accel_version(&p);
-    if (version != ACCEL_VERSION_DDR && version != ACCEL_VERSION_ROM) die("unknown accelerator VERSION", "(not 0 or 2)");
-    int rom = version == ACCEL_VERSION_ROM;
-    uint32_t w_off = 0, b_off = 0, w_bytes;
+    if (version != ACCEL_VERSION_DDR && version != ACCEL_VERSION_ROM && version != ACCEL_VERSION_ROM16) die("unknown accelerator VERSION", "(not 0, 2 or 3)");
+    int rom = version != ACCEL_VERSION_DDR; /* VERSION 2 or 3 */
+    uint32_t w_off = 0, b_off = 0, w_bytes, w16_off = 0;
     if (rom) {
-        if (rom_map_lookup(dir, layer, &w_off, &w_bytes, &b_off)) die("layer missing in rom_map.txt:", layer);
+        if (rom_map_lookup(dir, layer, &w_off, &w_bytes, &b_off, version == ACCEL_VERSION_ROM16 ? &w16_off : NULL)) die("layer missing in rom_map.txt:", layer);
         if (w_bytes != n_w) die("rom_map.txt and layers.txt differ on", layer);
+        if (version == ACCEL_VERSION_ROM16) w_off = w16_off;
     }
 
     int8_t *x = malloc(n_in), *w = malloc(n_w);
@@ -134,7 +136,7 @@ int main(int argc, char **argv) {
     size_t bad = 0;
     for (size_t i = 0; i < n_out; i++)
         if (got[i] != exp[i] && bad++ < 5) printf("  word %zu: got %d, expected %d\n", i, got[i], exp[i]);
-    printf("%s frame %s on %s%s: %zu results, %zu differ, CYCLES %u: %s\n", layer, frame, backend, rom ? " (VERSION 2)" : "", n_out, bad,
+    printf("%s frame %s on %s%s: %zu results, %zu differ, CYCLES %u: %s\n", layer, frame, backend, rom ? (version == ACCEL_VERSION_ROM16 ? " (VERSION 3)" : " (VERSION 2)") : "", n_out, bad,
            cycles, bad ? "FAIL" : "bit-exact");
     platform_close();
     return bad != 0;

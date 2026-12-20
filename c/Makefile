@@ -40,6 +40,10 @@ run-accel: camus_accel accel_probe accel_golden
 	./accel_probe $(EXPORT) --sim-rom $(EXPORT)
 	set -e; for l in $(GOLDEN_LAYERS); do ./accel_golden $(EXPORT) $$l --sim-rom $(EXPORT); done
 	./camus_accel $(EXPORT) --sim-rom $(EXPORT)
+	./accel_probe --sim-rom16 $(EXPORT)
+	./accel_probe $(EXPORT) --sim-rom16 $(EXPORT)
+	set -e; for l in $(GOLDEN_LAYERS); do ./accel_golden $(EXPORT) $$l --sim-rom16 $(EXPORT); done
+	./camus_accel $(EXPORT) --sim-rom16 $(EXPORT)
 
 # static ARMv7 builds of the programs above for the board (not part of cross and package)
 cross-accel: armhf/camus_accel armhf/accel_probe armhf/accel_golden

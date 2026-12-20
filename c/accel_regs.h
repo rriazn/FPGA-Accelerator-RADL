@@ -25,6 +25,7 @@
 /* VERSION: where the conv weights and biases are, W_BASE and B_BASE mean different things */
 #define ACCEL_VERSION_DDR 0 /* in DDR, W_BASE and B_BASE are byte addresses (conv_engine_v1) */
 #define ACCEL_VERSION_ROM 2 /* in on-chip ROMs, W_BASE and B_BASE are byte offsets into them (conv_engine_v2) */
+#define ACCEL_VERSION_ROM16 3 /* in on-chip ROMs for 16 lanes: W_BASE is a word index into w16_rom.mem, B_BASE a byte offset into b_rom.mem */
 
 #define ACCEL_CTRL_START 0x1u
 #define ACCEL_CTRL_SOFT_RST 0x2u /* wins over start */

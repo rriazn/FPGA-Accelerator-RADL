@@ -20,6 +20,8 @@ struct sim {
     int8_t *rom_w; /* VERSION 2: the weight and bias ROM images, NULL for VERSION 0 */
     int32_t *rom_b;
     size_t n_rom_w, n_rom_b;
+    int8_t *rom_w16; /* VERSION 3: w16_rom.mem, 144 bytes per word, with rom_b; rom_w is NULL then */
+    size_t n_rom_w16; /* words */
     unsigned long layers;
     unsigned long long macs;
 };
@@ -63,7 +65,17 @@ static void run_layer(sim_t *s) {
     const int8_t *wt;
     const uint8_t *bias = NULL;
     uint8_t *out = map(s, r[15], 4 * n_out);
-    if (s->rom_w) {
+    size_t n_kb = (size_t)(k + 15) / 16;
+    if (s->rom_w16) {
+        /* VERSION 3, the checks of conv_engine_v2 with G_ARRAY: 16 output lanes, 64 byte aligned output, at most 9 taps,
+         * input lanes 1 or 16, W_BASE a word index, B_BASE word aligned, every word and bias inside the ROM, no write if refused */
+        if (r[11] != ACCEL_LANES || (r[15] & 63) || r[6] * r[7] > 9 || (r[10] != 1 && r[10] != ACCEL_LANES) || (uint64_t)r[13] + n_kb * c > s->n_rom_w16 ||
+            (r[14] & 3) || r[14] / 4 > s->n_rom_b || (size_t)k > s->n_rom_b - r[14] / 4) {
+            s->error = 1;
+            return;
+        }
+        wt = s->rom_w16 + 144 * (size_t)r[13];
+    } else if (s->rom_w) {
         /* W_BASE and B_BASE are byte offsets into the ROMs, the bias offset is word aligned, as in conv_engine_v2 */
         if (r[13] > s->n_rom_w || n_w > s->n_rom_w - r[13] || (r[14] & 3) || r[14] / 4 > s->n_rom_b ||
             (size_t)k > s->n_rom_b - r[14] / 4) {
@@ -85,7 +97,7 @@ static void run_layer(sim_t *s) {
     }
     for (int ko = 0; ko < k; ko++) {
         int32_t b;
-        if (s->rom_w) b = s->rom_b[r[14] / 4 + ko];
+        if (s->rom_w || s->rom_w16) b = s->rom_b[r[14] / 4 + ko];
         else memcpy(&b, bias + 4 * ko, 4);
         for (int oy = 0; oy < oh; oy++)
             for (int ox = 0; ox < ow; ox++) {
@@ -95,7 +107,10 @@ static void run_layer(sim_t *s) {
                         for (int dx = 0; dx < fx; dx++) {
                             int iy = oy * stride - pad + dy, ix = ox * stride - pad + dx;
                             if (iy < 0 || iy >= h || ix < 0 || ix >= w) continue;
-                            acc += x[accel_elem(ci, iy, ix, h, w, inl)] * wt[((ko * c + ci) * fy + dy) * fx + dx];
+                            /* VERSION 3: word (k block, c), byte lane * 9 + tap */
+                            int8_t wv = s->rom_w16 ? wt[144 * ((size_t)(ko / 16) * c + ci) + 9 * (ko % 16) + dy * fx + dx]
+                                                   : wt[((ko * c + ci) * fy + dy) * fx + dx];
+                            acc += x[accel_elem(ci, iy, ix, h, w, inl)] * wv;
                         }
                 memcpy(out + 4 * accel_elem(ko, oy, ox, oh, ow, outl), &acc, 4);
             }
@@ -138,7 +153,7 @@ static uint32_t reg_read(void *ctx, uint32_t off) {
         return v;
     }
     if (idx == 16) return s->cycles;
-    if (idx == REG_VERSION) return s->rom_w ? ACCEL_VERSION_ROM : ACCEL_VERSION_DDR;
+    if (idx == REG_VERSION) return s->rom_w16 ? ACCEL_VERSION_ROM16 : s->rom_w ? ACCEL_VERSION_ROM : ACCEL_VERSION_DDR;
     if (idx >= 2 && idx <= 15) return s->regs[idx];
     return 0;
 }
@@ -177,14 +192,40 @@ int sim_load_rom(sim_t *s, const char *export_dir) {
         return -1;
     }
     free(s->rom_w);
+    free(s->rom_w16);
+    s->rom_w16 = NULL;
     free(s->rom_b);
     s->rom_w = w;
     s->rom_b = b;
     return 0;
 }
 
+int sim_load_rom16(sim_t *s, const char *export_dir) {
+    char path[512];
+    size_t n_b;
+    snprintf(path, sizeof path, "%s/w16_rom.mem", export_dir);
+    int8_t *w = rom_read_w16(path, &s->n_rom_w16);
+    snprintf(path, sizeof path, "%s/b_rom.mem", export_dir);
+    int32_t *b = rom_read_mem(path, 32, &n_b);
+    if (!w || !b) {
+        free(w);
+        free(b);
+        return -1;
+    }
+    free(s->rom_w);
+    free(s->rom_w16);
+    free(s->rom_b);
+    s->rom_w = NULL;
+    s->n_rom_w = 0;
+    s->rom_w16 = w;
+    s->rom_b = b;
+    s->n_rom_b = n_b;
+    return 0;
+}
+
 void sim_destroy(sim_t *s) {
     free(s->rom_w);
+    free(s->rom_w16);
     free(s->rom_b);
     free(s->mem);
     free(s);

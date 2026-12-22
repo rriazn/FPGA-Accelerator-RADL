@@ -6,7 +6,7 @@
 -- the widths below are those of BOARD = ZEDBOARD (64 bit data, 32 bit address, 2 bit ID, 8 bit register address)
 -- if the widths do not match BOARD in camus_pkg the instance below fails at elaboration, it never mismatches silently
 -- the engine is v2 (weights and bias in ROM): the ROM sizes come from the generated quant_pkg (build/export/quant_pkg.vhd)
--- and w_rom.mem and b_rom.mem must be found by the synthesis tool; for the DDR version G_ENGINE => 1 and drop the others
+-- and w_rom.mem and b_rom.mem (in compute-engine/bram, the paths below are relative to vhdl/src) must be found by the synthesis tool; for the DDR version G_ENGINE => 1 and drop the others
 library ieee;
 use ieee.std_logic_1164.all;
 
@@ -84,8 +84,8 @@ begin
     u_top : entity work.conv_accel_top
         generic map (
             G_ENGINE => 2,
-            G_W_INIT => "w_rom.mem",
-            G_B_INIT => "b_rom.mem",
+            G_W_INIT => "compute-engine/bram/w_rom.mem",
+            G_B_INIT => "compute-engine/bram/b_rom.mem",
             G_W_BYTES => W_ROM_BYTES,
             G_B_WORDS => B_ROM_WORDS
         )

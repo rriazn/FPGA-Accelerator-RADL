@@ -6,9 +6,9 @@ package camus_pkg is
     -- Author: Olimjon Mirzayusupov (platform switch: board_t, BOARD and AXI_DATA_W derived from the board)
     -- BOARD is the only board-specific line in the RTL, see docs/plans/axi-ddr-master.md section 3.2
     -- ZEDBOARD: 64-bit HP port, a 16 channel int8 pixel is 2 beats; ULTRA96: 128-bit HP port, a pixel is 1 beat
-    -- BOARD stays ULTRA96 (the old fixed 128) until the switch of the default to ZEDBOARD is agreed
+    -- BOARD is ULTRA96 for the Ultra96 synthesis, conv_accel_bd must match it; use ZEDBOARD with conv_accel_bd_zed
     type board_t is (ZEDBOARD, ULTRA96);
-    constant BOARD : board_t := ZEDBOARD;
+    constant BOARD : board_t := ULTRA96;
     type board_nat_t is array (board_t) of natural;
     constant AXI_DATA_W_BY_BOARD : board_nat_t := (ZEDBOARD => 64, ULTRA96 => 128);
 

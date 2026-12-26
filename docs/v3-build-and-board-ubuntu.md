@@ -91,12 +91,12 @@ foreach f [get_files -of_objects [get_filesets sources_1] *.vhd] { puts "[get_pr
 | Global synthesis of the block design | `set_property synth_checkpoint_mode None [get_files design_1.bd]`, then `generate_target all [get_files design_1.bd]` | right click `design_1.bd`, *Generate Output Products*, *Global* | With out of context per IP (`Hierarchical`, what the copied project had), `synth_1` saw only a stub of the accelerator and linked an old netlist ([section 4](#L107)). |
 | Incremental synthesis off | `set_property AUTO_INCREMENTAL_CHECKPOINT 0 [get_runs synth_1]` | *Settings > Synthesis > Incremental synthesis*, disable | The copied project took its reference checkpoint from the old project's folder (`zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp`), and Vivado overwrote that file there. |
 | `.bin` next to the `.bit` | `set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]` | *Settings > Bitstream > -bin_file* | The board loads the `.bin` ([run-accelerator-on-board.md section 5](run-accelerator-on-board.md#L66)). |
-| Synthesis top `design_1_wrapper` | `set_property top design_1_wrapper [current_fileset]` | right click `design_1_wrapper`, *Set as Top* | After the reset of the output products the top had jumped to `conv_accel_bd_zed` ([section 4](#L107)). Set it again after every reset. |
+| Synthesis top `design_1_wrapper` | `set_property top design_1_wrapper [current_fileset]` | right click `design_1_wrapper`, *Set as Top* | The RTL step of the first export script (`synth_design -rtl -top conv_accel_bd_zed`) made the accelerator the top, and the next synthesis built it alone ([section 4](#L107)). Check the top before every synthesis. |
 
 Then, in this order:
 1. *Design Runs*, right click `synth_1`, *Reset Runs*, with *delete the generated files* ticked (resets `impl_1` too).
 2. *Run Synthesis* only. *Open Synthesized Design*, run the check of [section 2](#L15).
-3. Only if it shows v3: `launch_runs impl_1 -to_step write_bitstream -jobs 4` (or *Generate Bitstream*).
+3. Only if it shows v3: set an implementation strategy with physical optimization after routing, `set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]` (or *Settings > Implementation > Strategy*), because two LUT nets of `window_gen` with about 590 loads each were left to Vivado ([window-unroll.md audit](plans/window-unroll.md#L211)); then `launch_runs impl_1 -to_step write_bitstream -jobs 4` (or *Generate Bitstream*). *(strategy name from memory, check it in the list)*
 4. *Report Timing Summary* of the routed design: the period of `clk_fpga_0` must be **10.000 ns**, and WNS and WHS at least 0. Then the export of [section 5](#L132).
 
 The two lines that were run on 2026-12-26 for steps 3.3 to 3.4, merged into one *(not run in this form)*. It closes the open designs, refreshes the module, deletes the generated files of the block design, clears the IP cache, sets Global, regenerates, sets the top, turns incremental synthesis off, synthesizes and runs the check:
@@ -122,7 +122,7 @@ Where the old netlist came from, the copied project or the IP cache, was not fou
 
 **Second round.** That synthesis compiled v3 from the checkout for the first time (the log shows `G_ENGINE` bound to 2 and `conv_core_v3`, `window_gen` and `pe_lane` being synthesized) and stopped with three problems:
 1. `ERROR: [Synth 8-3302] unable to open file 'compute-engine/bram/w_rom.mem'` at [weight_rom.vhd:65](../vhdl/src/compute-engine/weight_rom.vhd#L65), followed by `ERROR: [Synth 8-421] mismatched array sizes` at [weight_rom.vhd:110](../vhdl/src/compute-engine/weight_rom.vhd#L110), which is only a consequence. Fix: absolute paths ([section 3.2](#L44)).
-2. `Command: synth_design -top conv_accel_bd_zed` and the log file `conv_accel_bd_zed.vds`: the top had jumped from `design_1_wrapper` to the accelerator, most likely when the reset of the output products deleted the wrapper for a moment *(likely cause, not confirmed)*. Fix: set the top again.
+2. `Command: synth_design -top conv_accel_bd_zed` and the log file `conv_accel_bd_zed.vds`: the top had changed from `design_1_wrapper` to the accelerator. The cause was the export run before it: its RTL step, `synth_design -rtl -top conv_accel_bd_zed`, also makes that module the synthesis top in project mode (seen again on a later export the same day). The script in the repo no longer does this ([section 5](#L132)). Fix: set the top again.
 3. `Command: read_checkpoint -auto_incremental -incremental .../zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp` and `Replacing file .../zync-7000-radl.srcs/... with file .../v1.runs/synth_1/design_1_wrapper.dcp`: incremental synthesis used, and overwrote, a file in the old project. It ran a full synthesis anyway (`synth_design options have changed ... A full resynthesis will be run`). Fix: incremental synthesis off.
 
 After these three, the check of [section 2](#L15) passed: `top: design_1_wrapper`, the v3 instances present, 96 RAMB36, `PS7 1`.
@@ -152,7 +152,7 @@ source <checkout>/tools/vivado_export_all.tcl
 | `schematic/` | one RTL schematic PDF per module of the accelerator |
 
 - A step that fails is listed in `errors.txt`, the rest still runs. The Vivado option names were not all run in Vivado when the script was written; a first version, pasted into the console, ran through on 2026-12-26.
-- That first export came from the **v1 bitstream** of [section 4](#L107). Export again after the v3 build.
+- That first export came from the **v1 bitstream** of [section 4](#L107). Export again after the v3 build. The first version also made `conv_accel_bd_zed` the synthesis top, because its RTL step used `-top`. The repo version elaborates the project top, puts the top back if Vivado changes it, and prints the top at the end. After an export with the old version, set the top back to `design_1_wrapper` before the next synthesis.
 - The schematics skip instances with `[...]` in the name (for-generate), because `get_cells` reads the brackets as a pattern.
 
 ## 6. Board run from Ubuntu: what differs for v3
@@ -164,7 +164,7 @@ The steps are those of [connect-to-board.md](connect-to-board.md#L20) (Step 2 Ub
 - **Clock**: `echo 100000000 > /sys/class/fclk/fclk0/set_rate` only if the build has WNS ≥ 0 at 10 ns ([section 7](#L170)). Read it back: `99999999` on 2026-12-26.
 - `MemTotal` on 2026-12-26 with `mem=496M`: 496,944 kB, below the 507,904 kB limit of [run-accelerator-on-board.md section 3](run-accelerator-on-board.md#L53).
 - **Probe with the export folder**: `./armhf/accel_probe ../build/export $OPT`. Only with it does the probe read the ROM images and check the results of the ROM layers ([accel_probe.c:203](../c/accel_probe.c#L203)). The first lines must say `VERSION 2 (weights in ROM)`. **`VERSION 0` means a v1 bitstream: stop**, and see [section 4](#L107).
-- **Golden layers**: `./armhf/accel_golden ../build/export <layer> $OPT` prints `(VERSION 2)` and CYCLES. Compare with the simulated cycles of [window-unroll.md section 5](plans/window-unroll.md#L119), for example `stem` 453,188 and the frame 5,306,477 on the ZedBoard (about 53 ms at 100 MHz).
+- **Golden layers**: `./armhf/accel_golden ../build/export <layer> $OPT` prints `(VERSION 2)` and CYCLES. Compare with the simulated cycles of [window-unroll.md section 5](plans/window-unroll.md#L119), for example `stem` 453,188 and the frame 5,306,477 on the ZedBoard (about 53 ms at 100 MHz). These were simulated before the timing changes of 2026-12-26 (group-sum stage in `pe_lane`, write stage of `input_buf`): every layer with a fill now takes about 2 clocks more, and the exact numbers wait for a new `--golden-win` run.
 - **`camus_accel`**: start with 10 frames. Its latency covers the whole frame with the ARM steps ([camus_accel.c:282](../c/camus_accel.c#L282)); the accelerator part is CYCLES per frame divided by the clock ([camus_accel.c:284](../c/camus_accel.c#L284)), the rest is ARM time.
 
 ## 7. Which clock for v3
@@ -201,7 +201,7 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 | `accel_probe` prints `VERSION 0` with a bitstream built for v3 | `synth_1` linked an old v1 netlist of the accelerator | [section 4](#L107), then the check of [section 2](#L15) |
 | `synth_1` log: `synthesizing module 'design_1_conv_accel_bd_zed_0_0' [.../design_1_conv_accel_bd_zed_0_0_stub.vhdl]`, no `conv_core_v3` | out of context per IP, accelerator not synthesized from the sources | Global, reset ([section 3.4](#L87)) |
 | `ERROR: [Synth 8-3302] unable to open file 'compute-engine/bram/w_rom.mem'`, then `[Synth 8-421] mismatched array sizes` | relative ROM path, synthesis runs in `<project>.runs/synth_1` | absolute paths in the checkout's wrapper ([section 3.2](#L44)) |
-| `synth_design -top conv_accel_bd_zed`, log `conv_accel_bd_zed.vds`, `PS7 0` | the top jumped to the accelerator | `set_property top design_1_wrapper [current_fileset]` |
+| `synth_design -top conv_accel_bd_zed`, log `conv_accel_bd_zed.vds`, `PS7 0`, or the top is `conv_accel_bd_zed` after an export | an export with the first version of the script (`synth_design -rtl -top`) made the accelerator the top | `set_property top design_1_wrapper [current_fileset]` |
 | `read_checkpoint -auto_incremental ... zync-7000-radl.srcs/...`, `Replacing file .../zync-7000-radl.srcs/...` | incremental synthesis with the old project's reference | `AUTO_INCREMENTAL_CHECKPOINT 0` ([section 3.4](#L87)) |
 | `smartconnect_1 ... Low-area mode ... WRAP bursts are not supported` | register path, single accesses only | nothing |
 | `ERROR: [Common 17-162] Invalid option value specified for 'design'` | a `$` was lost on the way into the console | [section 8](#L186) |

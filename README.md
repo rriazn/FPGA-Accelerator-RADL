@@ -9,9 +9,10 @@ RADL project. An int8 ResNet-8 classifies one 112x112 CAMUS echocardiography fra
 | Accuracy (200 test frames) | 95.5 % float and 95.5 % int8, target >= 90 % |
 | Naive C, ZedBoard Cortex-A9, `-O2` | about 1376 ms per frame, bit-exact (10-frame quick check, full run open) |
 | v1 accelerator on the ZedBoard | whole network bit-exact, about 66.7 MHz, 33.8 s per frame (2026-11-25) |
+| v3 accelerator on the ZedBoard (9 MACs per clock, weights in ROM, input buffer) | all 200 frames bit-exact, accuracy 95.5 %, 100 MHz, **175.6 ms per frame**: 53.1 ms accelerator, 122.5 ms ARM (2026-12-26, [results](docs/v3-build-and-board-ubuntu.md#L214)) |
 | Deadline | 33 ms per frame |
 
-v1 has one MAC and reads every operand straight from DDR, so it is slow by design. The next steps (bursts, line buffers, weights in BRAM) are in [docs/plans/vhdl-accelerator-tasks.md](docs/plans/vhdl-accelerator-tasks.md).
+v1 has one MAC and reads every operand straight from DDR, so it is slow by design. v3 is about 190 times faster per frame; its frame time is now set by the ARM part, not the accelerator ([section 10.1](docs/v3-build-and-board-ubuntu.md#L255)). The next steps (bursts, line buffers, weights in BRAM) are in [docs/plans/vhdl-accelerator-tasks.md](docs/plans/vhdl-accelerator-tasks.md).
 
 ## The int8 contract
 
@@ -35,6 +36,8 @@ Symmetric per-tensor quantization, zero point 0, symmetric padding. Network tabl
 | `vhdl/tests/` | GHDL unit and integration testbenches, AXI memory model, `run_axi_regression.sh` |
 | `vhdl/constraints/` | XDC files |
 | `tools/perf_model.py` | performance and resource model |
+| `tools/bit2bin.py` | `.bit` to the byte-swapped `.bin` that the board loads, without Vivado |
+| `tools/board_send.sh` | sends a command to the board's serial console and waits for the answer (scripted board runs) |
 | `docs/` | plans, reports, board how-tos (below) |
 | `presentation/` | slides |
 

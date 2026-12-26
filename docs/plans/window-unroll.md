@@ -120,19 +120,19 @@ flowchart LR
 
 A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 
-| Layer | MACs | 4.2 compute | Writes | Clocks per MAC | Simulated, ZedBoard | Simulated, Ultra96 |
-|---|---|---|---|---|---|---|
-| `stem` | 451,584 | 451,584 | 395,136 | 1.00 | 453,188 | 452,407 |
-| `b1c1`, `b1c2` | 7,225,344 each | 802,816 each | 395,136 each | 0.111 | 809,132 each | 805,994 each |
-| `b2c1` | 3,612,672 | 401,408 | 197,568 | 0.111 | 407,723 | 404,588 |
-| `b2c2` | 7,225,344 | 802,816 | 197,568 | 0.111 | 805,993 | 804,431 |
-| `b2sc` | 401,408 | 401,408 | 197,568 | 1.00 | 407,716 | 404,579 |
-| `b3c1` | 3,612,672 | 401,408 | 98,784 | 0.111 | 404,587 | 403,019 |
-| `b3c2` | 7,225,344 | 802,816 | 98,784 | 0.111 | 804,427 | 803,644 |
-| `b3sc` | 401,408 | 401,408 | 98,784 | 1.00 | 404,579 | 403,010 |
-| **Frame** | **37,381,120** | **5,268,480** | 2,074,464 | **0.141** | **5,306,477** | **5,287,666** |
+| Layer | MACs | 4.2 compute | Writes | Clocks per MAC | Simulated, ZedBoard | Simulated, ZedBoard, after the fix (2026-12-26) | Board, ZedBoard, 100 MHz (2026-12-26) | Simulated, Ultra96 |
+|---|---|---|---|---|---|---|---|---|
+| `stem` | 451,584 | 451,584 | 395,136 | 1.00 | 453,188 | 453,190 | 453,230 | 452,407 |
+| `b1c1`, `b1c2` | 7,225,344 each | 802,816 each | 395,136 each | 0.111 | 809,132 each | 809,134 each | 809,174 and 809,173 | 805,994 each |
+| `b2c1` | 3,612,672 | 401,408 | 197,568 | 0.111 | 407,723 | 407,727 | 407,765 | 404,588 |
+| `b2c2` | 7,225,344 | 802,816 | 197,568 | 0.111 | 805,993 | 805,997 | 806,040 | 804,431 |
+| `b2sc` | 401,408 | 401,408 | 197,568 | 1.00 | 407,716 | 407,717 | 407,766 | 404,579 |
+| `b3c1` | 3,612,672 | 401,408 | 98,784 | 0.111 | 404,587 | 404,589 | 404,631 | 403,019 |
+| `b3c2` | 7,225,344 | 802,816 | 98,784 | 0.111 | 804,427 | 804,429 | 804,478 | 803,644 |
+| `b3sc` | 401,408 | 401,408 | 98,784 | 1.00 | 404,579 | 404,584 | 404,629 | 403,010 |
+| **Frame** | **37,381,120** | **5,268,480** | 2,074,464 | **0.141** | **5,306,477** | **5,306,501** | **5,306,886** | **5,287,666** |
 
-- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. **Simulated** (2026-12-15, whole engine with fill and writes, `--golden-win`): all nine golden layers bit-exact on both boards. The ZedBoard takes 0.02 M more, because its fill has twice as many beats. With DDR as slow as on the Ultra96 (fixed 60 clocks per answer) the stem is still compute-bound: 452,723 clocks, 8 writes in flight. **Out of date since 2026-12-26:** the group-sum stage of `pe_lane` (U12) and the write stage of `input_buf` add one clock each, so every layer with a fill takes about 2 clocks more (*estimate*); the numbers of this section wait for a new `--golden-win` run.
+- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. **Simulated** (2026-12-15, whole engine with fill and writes, `--golden-win`): all nine golden layers bit-exact on both boards. The ZedBoard takes 0.02 M more, because its fill has twice as many beats. With DDR as slow as on the Ultra96 (fixed 60 clocks per answer) the stem is still compute-bound: 452,723 clocks, 8 writes in flight. **After the timing fix (2026-12-26):** the group-sum stage of `pe_lane` (U12) and the write stage of `input_buf` add 1 to 5 clocks per layer, 24 per frame (estimate before: about 2 per layer); new `--golden-win` run, all nine bit-exact, column *after the fix*. **On the board** (2026-12-26, 100 MHz, first of two runs) every layer takes 38 to 56 clocks more than that, 385 per frame (0.007 %), from the real DDR; the frame takes 53.07 ms on the accelerator ([v3-build-and-board-ubuntu.md section 10](../v3-build-and-board-ubuntu.md#L214)). The Ultra96 column was not re-simulated.
 - **No gain on the stem and the 1×1 layers.** A 1×1 kernel has one tap. The stem (L = 1) needs 9 reads for every output element (U7).
 - **The perf model says 4.87 M** ([performance-model.md:39](performance-model.md#L39)), because it runs the stem at one clock per output element.
 - **A layer over 256 KB** (L = 16) takes 71 clocks per 3×3 window (0.5 per MAC) and 40 per 1×1 window (2.5 per MAC). 4.1 needs about 65 per MAC. No layer of this network is that big.

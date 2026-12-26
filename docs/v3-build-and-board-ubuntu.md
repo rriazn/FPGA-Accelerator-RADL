@@ -164,7 +164,7 @@ The steps are those of [connect-to-board.md](connect-to-board.md#L20) (Step 2 Ub
 - **Clock**: `echo 100000000 > /sys/class/fclk/fclk0/set_rate` only if the build has WNS ≥ 0 at 10 ns ([section 7](#L171)). Read it back: `99999999` on 2026-12-26.
 - `MemTotal` on 2026-12-26 with `mem=496M`: 496,944 kB, below the 507,904 kB limit of [run-accelerator-on-board.md section 3](run-accelerator-on-board.md#L53).
 - **Probe with the export folder**: `./armhf/accel_probe ../build/export $OPT`. Only with it does the probe read the ROM images and check the results of the ROM layers ([accel_probe.c:203](../c/accel_probe.c#L203)). The first lines must say `VERSION 2 (weights in ROM)`. **`VERSION 0` means a v1 bitstream: stop**, and see [section 4](#L107).
-- **Golden layers**: `./armhf/accel_golden ../build/export <layer> $OPT` prints `(VERSION 2)` and CYCLES. Compare with the simulated cycles of [window-unroll.md section 5](plans/window-unroll.md#L119), for example `stem` 453,188 and the frame 5,306,477 on the ZedBoard (about 53 ms at 100 MHz). These were simulated before the timing changes of 2026-12-26 (group-sum stage in `pe_lane`, write stage of `input_buf`): every layer with a fill now takes about 2 clocks more, and the exact numbers wait for a new `--golden-win` run.
+- **Golden layers**: `./armhf/accel_golden ../build/export <layer> $OPT` prints `(VERSION 2)` and CYCLES. Compare with the simulated cycles of [window-unroll.md section 5](plans/window-unroll.md#L119), for example `stem` 453,190 and the frame 5,306,501 on the ZedBoard (about 53 ms at 100 MHz), simulated after the timing changes of 2026-12-26 (group-sum stage in `pe_lane`, write stage of `input_buf`). The board adds about 40 to 55 clocks per layer for the real DDR ([section 10](#L214)).
 - **Scripted console (optional):** instead of typing into `screen`, the run of 2026-12-26 was driven from a PC terminal with [board_send.sh](../tools/board_send.sh#L1). Set the port once (`stty -F $PORT 115200 raw -echo -echoe -echok -ixon cs8 -cstopb -parenb`), keep one reader on it (`cat $PORT >> board.log &`), then send each line with `tools/board_send.sh "<command>; echo DONE" DONE`. It sends one character every 4 ms, because lines written at once lost characters in the board's UART input. Only *Reset* still needs a hand: a loop that sends Enter every 0.2 s catches U-Boot's 3 s countdown.
 - **`camus_accel`**: start with 10 frames. Its latency covers the whole frame with the ARM steps ([camus_accel.c:282](../c/camus_accel.c#L282)); the accelerator part is CYCLES per frame divided by the clock ([camus_accel.c:284](../c/camus_accel.c#L284)), the rest is ARM time.
 
@@ -220,20 +220,20 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 - `accel_probe ../build/export $OPT`: **`VERSION 2 (weights in ROM)`**, `ROM offset errors checked`, `all checks pass`. CYCLES `tiny_a` 5,764, `tiny_b` 4,358, `tiny_c` 865, `tiny_d` 366, `tiny_e` 391 (v1 at the same clock: 355,768 to 10,161, table below).
 - **All nine golden layers bit-exact** (frame f000). CYCLES against the simulation of [window-unroll.md section 5](plans/window-unroll.md#L119), which was made before the timing fix of [section 11.2](#L335):
 
-| Layer | CYCLES on the board | Simulated, ZedBoard (2026-12-15) | Difference |
-|---|---|---|---|
-| `stem` | 453,230 | 453,188 | +42 |
-| `b1c1` | 809,174 | 809,132 | +42 |
-| `b1c2` | 809,173 | 809,132 | +41 |
-| `b2c1` | 407,765 | 407,723 | +42 |
-| `b2c2` | 806,040 | 805,993 | +47 |
-| `b2sc` | 407,766 | 407,716 | +50 |
-| `b3c1` | 404,631 | 404,587 | +44 |
-| `b3c2` | 804,478 | 804,427 | +51 |
-| `b3sc` | 404,629 | 404,579 | +50 |
-| **Sum, one frame** | **5,306,886** | **5,306,477** | **+409 (0.008 %)** |
+| Layer | Board, run 1 | Board, run 2 | Simulated before the fix (2026-12-15) | Simulated after the fix (2026-12-26) | Board − simulated after the fix (run 1 / run 2) |
+|---|---|---|---|---|---|
+| `stem` | 453,230 | 453,233 | 453,188 | 453,190 | +40 / +43 |
+| `b1c1` | 809,174 | 809,173 | 809,132 | 809,134 | +40 / +39 |
+| `b1c2` | 809,173 | 809,190 | 809,132 | 809,134 | +39 / +56 |
+| `b2c1` | 407,765 | 407,765 | 407,723 | 407,727 | +38 / +38 |
+| `b2c2` | 806,040 | 806,039 | 805,993 | 805,997 | +43 / +42 |
+| `b2sc` | 407,766 | 407,757 | 407,716 | 407,717 | +49 / +40 |
+| `b3c1` | 404,631 | 404,630 | 404,587 | 404,589 | +42 / +41 |
+| `b3c2` | 804,478 | 804,479 | 804,427 | 804,429 | +49 / +50 |
+| `b3sc` | 404,629 | 404,622 | 404,579 | 404,584 | +45 / +38 |
+| **Sum, one frame** | **5,306,886** | **5,306,888** | **5,306,477** | **5,306,501** | **+385 / +387 (0.007 %)** |
 
-  About 2 clocks per layer come from the two new pipeline stages; the rest is probably the real DDR, slower than the simulated memory in the fill and the writes (*not separated*). The board is within 0.01 % of the simulation on every layer.
+  **The +409 against the old simulation splits into +24 from the RTL and +385 from the DDR** (run 1; +387 in run 2). The two pipeline stages of the timing fix cost 1 to 5 clocks per layer, 24 per frame (estimated before the run: about 2 per layer, 18): the new `--golden-win` run of 2026-12-26 (`CYCLES v3: ... frame 5306501`, all nine bit-exact, same RTL as the bitstream). The rest, 38 to 56 clocks per layer, about 43 on average, is the real DDR, slower than the simulated memory in the fill and the writes. That is 0.007 % of the frame.
 - **`camus_accel ../build/export 200 $OPT`, the whole test set:** accuracy **0.9550**, `bit-exact vs test_logits.bin: yes (0 of 200 frames differ)`, latency per frame mean **175.612 ms** (min 175.473, max 175.824, whole frame with the ARM steps), 200 of 200 frames over the 33 ms deadline, 9 accelerator calls and **5,306,863 CYCLES per frame**. Wall time 35.2 s. A first run with 10 frames gave mean 175.586 ms, bit-exact.
 - **Repeat (about 21:00, the same bitstream):** the `.bit` was copied again at 20:54, but its header still says 20:24:48 and the converted `.bin` has the same md5 (`7b5c0884…`), so it is the same build. Loaded again without a Reset, then the same programs: `accel_probe` all checks pass (`tiny_c` 864, `tiny_d` 365, `tiny_e` 390, one clock less than the first run), all nine golden layers bit-exact with a sum of **5,306,888** CYCLES (first run 5,306,886; single layers moved between −9 and +17 clocks), `camus_accel` 200 frames: accuracy 0.9550, bit-exact, mean **175.617 ms** (min 175.502, max 175.848), 5,306,862 CYCLES per frame. The two runs differ by 0.003 % in frame time and 0.0004 % in clocks: the result is repeatable, and the few clocks of spread per layer are the DDR's.
 - **Where the frame time goes** (*arithmetic*): accelerator 5,306,863 clocks / 99,999,999 Hz = **53.07 ms**, the ARM part the remaining **122.5 ms (70 %)**. The accelerator part matches the 53.1 ms of [section 7](#L171).
@@ -279,8 +279,8 @@ What was expected before the run (*estimate* or simulation, with its source), ne
 |---|---|---|---|
 | The bitstream is v3 | `VERSION 2`, netlist check of [section 2](#L15) passed | `VERSION 2 (weights in ROM)` | holds |
 | 100 MHz works | WNS +0.431 ns at 10 ns ([section 11.4](#L363)) | 99,999,999 Hz, bit-exact everywhere, twice | holds |
-| Clocks per frame | 5,306,477 simulated ([window-unroll.md section 5](plans/window-unroll.md#L119)) plus about 2 per layer for the two new pipeline stages, about 18 | golden sum 5,306,886 and 5,306,888; `camus_accel` 5,306,863 and 5,306,862 | holds within 0.008 %; about 390 clocks more than expected, the real DDR (*not separated* until the new `--golden-win` run) |
-| Effect of the real DDR | "a few percent more clocks, mostly in the stem", the stem being closest to the write limit (expected on 2026-12-26 before the run) | +41 to +51 clocks per layer, at most 0.013 % (`b2sc`); the stem +42, not the largest | far smaller than expected |
+| Clocks per frame | 5,306,477 simulated ([window-unroll.md section 5](plans/window-unroll.md#L119)) plus about 2 per layer for the two new pipeline stages, about 18 | golden sum 5,306,886 and 5,306,888; `camus_accel` 5,306,863 and 5,306,862 | holds within 0.008 %. Re-simulated after the fix: 5,306,501, so the fix cost 24 (estimate 18) and the real DDR 385 and 387 |
+| Effect of the real DDR | "a few percent more clocks, mostly in the stem", the stem being closest to the write limit (expected on 2026-12-26 before the run) | +38 to +56 clocks per layer against the simulation after the fix, at most 0.012 % (`b2sc`, run 1); the stem +40 and +43, not the largest | far smaller than expected |
 | Accelerator time per frame | 53.1 ms at 100 MHz ([section 7](#L171)) | 53.07 ms | holds |
 | Gain over 4.1 | 9 MACs per clock, but the stem and the three 1×1 layers stay at one per clock: 37.38 M / 5.27 M ≈ 7.1 times fewer clocks ([window-unroll.md section 5](plans/window-unroll.md#L119)) | 37,419,021 (4.1, simulated, [input-buffers.md:411](plans/input-buffers.md#L411)) / 5,306,863 = 7.05 | holds (the 4.1 side is a simulation) |
 | Every layer compute-bound | yes ([window-unroll.md section 5](plans/window-unroll.md#L119)) | every layer within 51 clocks of its compute-plus-fill simulation | holds |
@@ -399,5 +399,5 @@ The worst paths now, both met:
 ### 11.6 Still open
 
 1. ~~Write the `.bin` of this build and copy it to `build/bitstream/`, then the board run of [section 6](#L158)~~ **Done 2026-12-26** ([section 10](#L214)): `VERSION 2`, all nine golden layers bit-exact, `camus_accel` bit-exact on 200 frames with accuracy 0.9550, 5,306,863 CYCLES and 175.6 ms per frame at 100 MHz (53.1 ms of it the accelerator).
-2. The simulated cycles after the fix (`--golden-win`), for [window-unroll.md section 5](plans/window-unroll.md#L119).
+2. ~~The simulated cycles after the fix (`--golden-win`)~~ **Done 2026-12-26:** frame 5,306,501 on the ZedBoard, all nine golden layers bit-exact, in [window-unroll.md section 5](plans/window-unroll.md#L119) and against the board in [section 10](#L214).
 3. Commit the repo version of the export script, so the lab PC can use it.

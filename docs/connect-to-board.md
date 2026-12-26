@@ -18,7 +18,7 @@ New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.1.1 -PrefixLength
 - (reset it later with ```Remove-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.1.1```)
 
 ## Step 2: Prepare the PC (Ubuntu)
-Tested on 2026-11-04. Connect the Micro USB and the ethernet cable, then run these on the PC.
+Tested on 2026-11-04, used again on 2026-12-26 for the v3 run (same laptop, a different ZedBoard; what changed is marked with that date). Connect the Micro USB and the ethernet cable, then run these on the PC.
 
 One-time setup:
 ```bash
@@ -36,6 +36,10 @@ ls -l /dev/serial/by-id/
 sg dialout -c 'screen -L -Logfile ~/board-session.log /dev/serial/by-id/usb-2012_Cypress_Semiconductor_Cypress-USB2UART-Ver1.0G_846405032008-if00 115200'
 ```
 - Use the `by-id` name. The port is a `/dev/ttyACM*` device and its number can change
+- The name ends in the serial number of the board's USB-UART bridge, so **each board has its own name**: `..._846405032008-if00` on 2026-11-04, `..._846404D82B1F-if00` on 2026-12-26. Copy it from `ls -l /dev/serial/by-id/`
+- If `/dev/serial/by-id/` does not exist, the PC does not see the board at all (`lsusb` shows no Cypress device): the board is off, or the cable is not in the port labeled UART (seen 2026-12-26)
+- Once `dialout` is active (`groups` lists it), `sg dialout -c` is not needed
+- To drive the console from a script instead of `screen`, see [v3-build-and-board-ubuntu.md section 6](v3-build-and-board-ubuntu.md#L158) and [tools/board_send.sh](../tools/board_send.sh#L1)
 - Quit `screen` with `Ctrl+A`, then `k`, then `y`
 - `~/board-session.log` keeps the console output on the PC
 - Only one program can use the port at a time; a second one takes part of the output
@@ -76,7 +80,7 @@ tar xzf board.tar.gz```
 
 ### On Ubuntu
 1. On the board, run the `ifconfig` line above. This takes the ethernet link down for up to about 15 seconds.
-2. Then on the PC, bring the profile up. Do this after every `ifconfig` or power cycle, because the profile drops when the link goes down:
+2. Then on the PC, bring the profile up. Do this after every `ifconfig` or power cycle, because the profile drops when the link goes down (on 2026-12-26 `nmcli connection up zedboard` worked without `sudo` from the desktop session):
 ```bash
 sudo nmcli connection up zedboard
 ip -br addr show enp7s0 # must show 192.168.1.1/24
@@ -85,7 +89,7 @@ ip -br addr show enp7s0 # must show 192.168.1.1/24
 ```sh
 ping -c 3 192.168.1.1
 ```
-4. On the PC, build the package if `build/board.tar.gz` is missing. From the project root (Docker here needs `sudo`; the file should be about 2.1 MB):
+4. On the PC, build the package if `build/board.tar.gz` is missing. From the project root (Docker here needs `sudo`; the file should be about 2.1 MB). Docker creates `build/` as root, so files cannot be added to it afterwards (`mkdir build/bitstream` fails with `Permission denied`); run `sudo chown -R $USER build` once:
 ```bash
 sudo docker run --rm -v "$PWD:/work" -w /work/c radl-tf1 make package
 ```
@@ -144,9 +148,10 @@ Then switch the board off with the power switch and unplug the cables.
 | A `board_run.sh` run shows no results and no prompt | The console output stopped; the run itself can still finish. Cause not confirmed | Press Enter, then read the results with `cat results_*` |
 | `make: *** No rule to make target 'package'` | Not run from the project root | `cd` to the project root |
 | `arm-linux-gnueabihf-gcc: Command not found` | The Docker image is older than the Dockerfile | `sudo docker build -t radl-tf1 python` from the project root |
+| `mkdir: Permission denied` or `cp: Permission denied` in `build/` | Docker created `build/` as root | `sudo chown -R $USER build` once |
 | `accel_probe` prints `VERSION 0` with a bitstream built for v3 (seen 2026-12-26) | Vivado linked an old v1 netlist into the build | Rebuild as in [v3-build-and-board-ubuntu.md section 4](v3-build-and-board-ubuntu.md#L107) and check the netlist first ([section 2](v3-build-and-board-ubuntu.md#L15)) |
 
-**No traffic at 1 Gb/s.** On 2026-11-04, traffic failed twice at 1 Gb/s with the profile up. It worked once the link came up at 100 Mb/s by itself, and the cause is not confirmed. If this happens again, try limiting the PC to 100 Mb/s, which has not been tested yet:
+**No traffic at 1 Gb/s.** On 2026-12-26 the board's link came up at 1 Gb/s (`link up (1000/Full)`) and `ping` and `wget` worked at once with the profile up, on the same laptop and adapter, with a different ZedBoard; so the problem below did not come back. On 2026-11-04, traffic failed twice at 1 Gb/s with the profile up. It worked once the link came up at 100 Mb/s by itself, and the cause is not confirmed. If this happens again, try limiting the PC to 100 Mb/s, which has not been tested yet:
 ```bash
 sudo ethtool -s enp7s0 speed 100 duplex full autoneg on
 sudo nmcli connection up zedboard

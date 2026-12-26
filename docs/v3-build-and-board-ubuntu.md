@@ -2,7 +2,7 @@
 
 Written for the team. It records the first Vivado build of v3 (task 9 of [window-unroll.md](plans/window-unroll.md#L186)) on 2026-12-26, the traps hit on the way and how each was fixed, so that the next build avoids them. Vivado 2023.2 ran on a separate Linux PC. The board was driven from an Ubuntu laptop as in [connect-to-board.md](connect-to-board.md#L20). The general checklist is [vivado-block-design.md](plans/vivado-block-design.md); this file adds what the v3 build needs and what went wrong.
 
-**State on 2026-12-26:** the v3 netlist is synthesized and passes the check of [section 2](#L15) (96 RAMB36). The first bitstream that reached the board was **v1 by mistake** ([section 4](#L107)). The v3 bitstream has not run on the board yet, and its WNS is not recorded here yet.
+**State on 2026-12-26:** the v3 netlist is synthesized and passes the check of [section 2](#L15) (96 RAMB36). The first bitstream that reached the board was **v1 by mistake** ([section 4](#L107)). **Timing:** the second routed build meets 10 ns, WNS +0.431 ns, after the RTL fix of the first one's −4.451 ns ([section 11](#L228)). The v3 bitstream has not run on the board yet.
 
 ## 1. In short
 
@@ -89,8 +89,8 @@ foreach f [get_files -of_objects [get_filesets sources_1] *.vhd] { puts "[get_pr
 | Setting | Tcl | GUI | Why |
 |---|---|---|---|
 | Global synthesis of the block design | `set_property synth_checkpoint_mode None [get_files design_1.bd]`, then `generate_target all [get_files design_1.bd]` | right click `design_1.bd`, *Generate Output Products*, *Global* | With out of context per IP (`Hierarchical`, what the copied project had), `synth_1` saw only a stub of the accelerator and linked an old netlist ([section 4](#L107)). |
-| Incremental synthesis off | `set_property AUTO_INCREMENTAL_CHECKPOINT 0 [get_runs synth_1]` | *Settings > Synthesis > Incremental synthesis*, disable | The copied project took its reference checkpoint from the old project's folder (`zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp`), and Vivado overwrote that file there. |
-| `.bin` next to the `.bit` | `set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]` | *Settings > Bitstream > -bin_file* | The board loads the `.bin` ([run-accelerator-on-board.md section 5](run-accelerator-on-board.md#L66)). |
+| Incremental synthesis off | `set_property AUTO_INCREMENTAL_CHECKPOINT 0 [get_runs synth_1]` | *Settings > Synthesis > Incremental synthesis*, disable | The copied project took its reference checkpoint from the old project's folder (`zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp`), and Vivado overwrote that file there. `AUTO_INCREMENTAL_CHECKPOINT 0` alone does not remove that reference; also run `set_property INCREMENTAL_CHECKPOINT {} [get_runs synth_1]` ([section 11.3](#L271)). |
+| `.bin` next to the `.bit` | `set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]` | *Settings > Bitstream > -bin_file* | The board loads the `.bin` ([run-accelerator-on-board.md section 5](run-accelerator-on-board.md#L66)). Check it again after resetting the runs: the rebuild of 2026-12-26 wrote no `.bin` ([section 11.3](#L271)). |
 | Synthesis top `design_1_wrapper` | `set_property top design_1_wrapper [current_fileset]` | right click `design_1_wrapper`, *Set as Top* | The RTL step of the first export script (`synth_design -rtl -top conv_accel_bd_zed`) made the accelerator the top, and the next synthesis built it alone ([section 4](#L107)). Check the top before every synthesis. |
 
 Then, in this order:
@@ -152,7 +152,7 @@ source <checkout>/tools/vivado_export_all.tcl
 | `schematic/` | one RTL schematic PDF per module of the accelerator |
 
 - A step that fails is listed in `errors.txt`, the rest still runs. The Vivado option names were not all run in Vivado when the script was written; a first version, pasted into the console, ran through on 2026-12-26.
-- That first export came from the **v1 bitstream** of [section 4](#L107). Export again after the v3 build. The first version also made `conv_accel_bd_zed` the synthesis top, because its RTL step used `-top`. The repo version elaborates the project top, puts the top back if Vivado changes it, and prints the top at the end. After an export with the old version, set the top back to `design_1_wrapper` before the next synthesis.
+- That first export came from the **v1 bitstream** of [section 4](#L107). Export again after the v3 build. The first version also made `conv_accel_bd_zed` the synthesis top, because its RTL step used `-top`. The repo version elaborates the project top, puts the top back if Vivado changes it, and prints the top at the end. After an export with the old version, set the top back to `design_1_wrapper` before the next synthesis. Do not reuse an export folder: on 2026-12-26 a fixed folder name kept the `.bin` of an older build next to the new `.bit` ([section 11.3](#L271)).
 - The schematics skip instances with `[...]` in the name (for-generate), because `get_cells` reads the brackets as a pattern.
 
 ## 6. Board run from Ubuntu: what differs for v3
@@ -160,7 +160,7 @@ source <checkout>/tools/vivado_export_all.tcl
 The steps are those of [connect-to-board.md](connect-to-board.md#L20) (Step 2 Ubuntu, Step 3, Step 4 *On Ubuntu*), then [run-accelerator-on-board.md sections 2 to 7](run-accelerator-on-board.md#L25). Its section 1 is for Windows; the Ubuntu side of it is in connect-to-board.md. Differences for v3:
 
 - **Package**, from the repo root: `sudo docker run --rm -v "$PWD:/work" -w /work/c radl-tf1 make package-accel` writes `build/board-accel.tar.gz` (3,471,903 bytes on 2026-12-26, built before the rebase of that day; rebuild after any change in `c/`).
-- **Bitstream**: put the `.bin` and `.bit` into `build/bitstream/`, which is git-ignored and served by the file server. Not into the repo root (on 2026-12-26 `v3_zedboard.bit` was left there, untracked). Check its header ([section 2](#L15)).
+- **Bitstream**: put the `.bin` and `.bit` into `build/bitstream/`, which is git-ignored and served by the file server. Not into the repo root (on 2026-12-26 `v3_zedboard.bit` was left there, untracked). Check its header ([section 2](#L15)), and that the `.bin` is not older than the `.bit` of the build whose timing you checked ([section 11.3](#L271)).
 - **Clock**: `echo 100000000 > /sys/class/fclk/fclk0/set_rate` only if the build has WNS ≥ 0 at 10 ns ([section 7](#L170)). Read it back: `99999999` on 2026-12-26.
 - `MemTotal` on 2026-12-26 with `mem=496M`: 496,944 kB, below the 507,904 kB limit of [run-accelerator-on-board.md section 3](run-accelerator-on-board.md#L53).
 - **Probe with the export folder**: `./armhf/accel_probe ../build/export $OPT`. Only with it does the probe read the ROM images and check the results of the ROM layers ([accel_probe.c:203](../c/accel_probe.c#L203)). The first lines must say `VERSION 2 (weights in ROM)`. **`VERSION 0` means a v1 bitstream: stop**, and see [section 4](#L107).
@@ -209,7 +209,7 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 
 ## 10. Results of 2026-12-26
 
-**Build:** Vivado 2023.2, `xc7z020clg484-1`, project copied from the v1 project, `FCLK_CLK0` 100 MHz. v3 synthesized: the check of [section 2](#L15) passed with 96 RAMB36 and `PS7 1`. **Not recorded here yet:** WNS, TNS and WHS at 10 ns, DSP and LUT counts and the commit of the checkout; they are in `SUMMARY.txt` of the export of the v3 build ([section 5](#L132)).
+**Build:** Vivado 2023.2, `xc7z020clg484-1`, project copied from the v1 project, `FCLK_CLK0` 100 MHz. v3 synthesized: the check of [section 2](#L15) passed with 96 RAMB36 and `PS7 1`. First routed build: WNS −4.451 ns. After the RTL fix the second routed build (commit `cdfd7c6`, bitstream 20:04:06) meets 10 ns: WNS +0.431 ns, TNS 0, WHS +0.023 ns, DSP 20, RAMB36 96, RAMB18 1, 7,526 LUT cells, 8,972 FF ([section 11.4](#L285)).
 
 **Board, v3:** not run yet.
 
@@ -224,3 +224,102 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 | `tiny_e` | 100 | 10,161 | 101.6 | 72 |
 
 The MACs and the 10 MHz column are from [vivado-block-design.md:105](plans/vivado-block-design.md#L105); the clocks per MAC at 100 MHz are arithmetic. More clocks per MAC at the faster clock fit a DDR wait that is fixed in time ([run-accelerator-on-board.md:93](run-accelerator-on-board.md#L93)). Which commit this netlist was built from is not known, so it is not a result for any recorded v1 build.
+
+## 11. Timing closure at 100 MHz (2026-12-26)
+
+The first routed v3 build missed 10 ns by 4.451 ns. The RTL was changed for it (commit `08a1593`), the project rebuilt on the lab PC, and the second routed build meets 10 ns. This section records what failed, what was changed and why, how the rebuild went, and what it gave.
+
+### 11.1 First routed build: WNS −4.451 ns
+
+Export of the bitstream of 17:35 (*measured*, Vivado 2023.2, period 10.000 ns, `FCLK_CLK0` 100 MHz):
+
+| | |
+|---|---|
+| Setup | WNS −4.451 ns, TNS −434.5 ns, 508 of 29,678 endpoints failing |
+| Hold | WHS +0.031 ns, met |
+| Resources | DSP 20 (`pe_lane` 9, `layer_setup` 8), RAMB36 96 (`input_buf` 64, `weight_rom` 32), RAMB18 1 |
+
+Two causes, neither of them the arithmetic of v3 itself:
+
+1. **The adder tree of `pe_lane` became one chain of DSPs.** Vivado put each of the 9 products and the add behind it into one DSP48E1 and chained the DSPs through their cascade port (PCIN), with no register in between. The tree written as 3 + 3 + 3 became one chain: the worst path ran through 8 DSPs in one clock, 12.703 ns, of which 12.689 ns DSP logic and 0.014 ns wiring. It fails only the 48 bits of `s_sum_reg`, but it sets the clock of the whole design. Yosys had estimated 4.8 ns because it puts these adds into the fabric ([window-unroll.md:207](plans/window-unroll.md#L207)).
+2. **A few control signals with very high fanout** (the other ~460 failing endpoints, down to −1.8 ns):
+
+| Net | Loads | Worst slack | What it is |
+|---|---|---|---|
+| `u_setup/s_setup_done` | 1,076 | −1.814 ns, 11.1 ns of wiring | the one-clock start pulse of `loop_nest`, `addr_gen` and `window_gen` |
+| `s_wr_idx[13]_i_1_n_0`, `s_wr_idx` | 544 each | −1.483 ns, −0.608 ns | enable and clear of the fill index of `input_buf`; Vivado had copied the index once per BRAM (64) and every copy carried them |
+| `u_setup/s_cfg_reg[fx][2]_1` | 593 | −0.336 ns | the compare of `fx` that feeds the `s_p` copies in `window_gen` |
+| `u_regs/SR[0]` | 718 | −0.276 ns | the inverter of `aresetn` |
+| `u_setup/s_done_reg_7` | 589 | −0.095 ns | the enable of the `s_p` copies |
+
+At that point the bitstream could have run at about 66.7 MHz (1 / 14.45 ns ≈ 69.2 MHz, *arithmetic*); this was not done.
+
+### 11.2 The fix (commit `08a1593`)
+
+| Change | Where | Effect | Cost |
+|---|---|---|---|
+| A register after each group of 3 products | [pe_lane.vhd:8-10](../vhdl/src/compute-engine/pe_lane.vhd#L8-L10), decision U12 revised ([window-unroll.md:155](plans/window-unroll.md#L155)) | every DSP chain ends after 3 DSPs, with the group sum in the P register of the last one | one more enabled edge from the last term to the result, 5 instead of 4 |
+| `LANE_EDGES = 5`, one constant for that count | `camus_pkg`, used by `conv_core_v3` (`C_PIPE = 1 + LANE_EDGES`) and checked by `tb_pe_lane` | the next change of the lane cannot leave the core or the testbench behind | none |
+| `max_fanout` 64 on the done register of `layer_setup` | [layer_setup.vhd](../vhdl/src/compute-engine/layer_setup.vhd) | Vivado copies the register, at most 64 loads per copy | none, same behaviour |
+| A registered reset per block (`axi_lite_regs`, engine, `axi_ddr_master`), each with `max_fanout` 64 | [conv_accel_top.vhd](../vhdl/src/conv_accel_top.vhd) | no inverter with 718 loads; a register is the reliable case of `max_fanout` | reset asserts and releases one clock later than `aresetn`; safe because the SmartConnects are in reset in that clock |
+| A write stage in front of `input_buf` | [conv_engine_v2.vhd](../vhdl/src/compute-engine/conv_engine_v2.vhd) | write enable, index and word come from plain registers, so Vivado copies the index without the enable logic | the fill ends one clock later; every reader waits for `s_fill_done`, which also comes one clock later, so no read meets the last write |
+| Implementation strategy `Performance_ExplorePostRoutePhysOpt` | Vivado setting of `impl_1` | physical optimization after routing, for the two LUT nets left unchanged | longer implementation |
+
+- **Not changed in the RTL:** the two LUT nets of `window_gen` (`fx` compare and the enable of the `s_p` copies). Synthesis makes them; there is no signal in the VHDL to put an attribute on. A real fix would be a register between `s_p` and the read address of `input_buf`, one clock of read latency in `window_gen`.
+- **Verified before the rebuild:** `run_axi_regression.sh --quick`, 254 of 254 runs on the ZedBoard and on the Ultra96 (GHDL). The simulated cycles per layer were not re-run (`--golden-win`); they grow by about 2 clocks per layer with a fill (*estimate*).
+
+### 11.3 The rebuild on the lab PC, and what went wrong
+
+1. **`git pull` brought back the repo values.** `BOARD := ULTRA96` and the relative ROM paths replaced the two local edits of [section 3.2](#L44). Make both edits again after every pull. If the pull refuses because of them: `git checkout -- vhdl/src/camus_pkg.vhd vhdl/src/conv_accel_bd_zed.vhd`, pull, edit again.
+2. **One console line** closed the open designs, refreshed the module, regenerated the block design, set the top and the strategy, turned incremental synthesis off, reset `synth_1` and synthesized. `update_compile_order ... is not intended for use in the GUI` is only an INFO. The synthesis log confirmed the fix before implementation:
+   - `synth_design -top design_1_wrapper`, the v3 path built from the checkout, no `cannot open`;
+   - the DSP report of `pe_lane` shows three groups of `(A'*B')'`, `PCIN+(A'*B')'`, `(PCIN+(A'*B')')'`, the last one with PREG = 1: each chain ends after 3 DSPs;
+   - DSP 20, RAMB36 96, RAMB18 1, PS7 1; 0 errors, 0 critical warnings.
+3. **Incremental synthesis was still on.** The log still showed `read_checkpoint -incremental .../zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp`: `AUTO_INCREMENTAL_CHECKPOINT 0` does not remove a reference checkpoint that the run has as a fixed setting. `set_property INCREMENTAL_CHECKPOINT {} [get_runs synth_1]` removes it. This build was not affected: Vivado ran a full synthesis anyway (`No compile time benefit to using incremental synthesis`).
+4. **The console hung after synthesis.** The `open_run synth_1` at the end of the line never finished: every later command answered "cannot be run because another command is running", with no dialog open and a finished tick on the run. Two windows "invalid argument" came up as well; their cause was not found. Free memory had dropped to 2.6 GB (Vivado's peak was 17.7 GB). **Fix: restart Vivado** (*File > Exit*, or `pkill -f vivado`); the runs and settings are on disk. After the restart the check of [section 2](#L15) passed: `gen_v1.u_engine 0`, the four v3 instances 1, strategy `Performance_ExplorePostRoutePhysOpt`. With little memory, close the synthesized design (`close_design`) before `launch_runs impl_1`; implementation runs in its own process.
+5. **Implementation** with that strategy wrote `design_1_wrapper.bit` at 20:04:06.
+6. **The export hid two traps.** It was run with the first, pasted version of the script, into a fixed folder name (`export_v3_ts`) instead of the time-stamped default:
+   - **The `.bin` in the export was the old one.** This build wrote no `.bin`: the `-bin_file` setting of `impl_1` was gone after the runs were reset (*likely cause*), so only the `.bit` of 20:04 was new. The `design_1_wrapper.bin` in the reused folder was left from the first export (17:35), the build with WNS −4.451 ns. Loaded on the board, it would have run the failing build. Fix: with `impl_1` open, `write_bitstream -force -bin_file [get_property DIRECTORY [get_runs impl_1]]/design_1_wrapper_v3_100mhz.bit`, and compare the time of the `.bin` with the `.bit`.
+   - **The old script made `conv_accel_bd_zed` the synthesis top again** (its RTL step used `-top`, [section 4](#L107)). Before the next synthesis: `set_property top design_1_wrapper [current_fileset]`. The repo version of the script ([tools/vivado_export_all.tcl](../tools/vivado_export_all.tcl)) does not change the top and writes into a new time-stamped folder each run; it is not committed yet, so the lab PC does not have it.
+
+### 11.4 Result: WNS +0.431 ns
+
+Second routed build (*measured*, export of 20:06):
+
+| | First build (17:35) | Second build (20:04) |
+|---|---|---|
+| Setup | WNS −4.451 ns, TNS −434.5 ns | **WNS +0.431 ns, TNS 0** |
+| Hold | WHS +0.031 ns | WHS +0.023 ns |
+| Period, FCLK | 10.000 ns, 100 MHz requested and actual | same |
+| DSP48E1, RAMB36, RAMB18 | 20, 96, 1 | 20, 96, 1 |
+| LUT cells, FF | 7,481, 9,233 | 7,526, 8,972 |
+| Sources | commit `2652c00` plus the two local edits | commit `cdfd7c6` plus the two local edits |
+| Implementation strategy | default | `Performance_ExplorePostRoutePhysOpt` |
+
+The worst paths now, both met:
+
+| Slack | From | To | Path |
+|---|---|---|---|
+| +0.431 ns | `u_regs/s_regs_reg[9][14]` (a layer register) | `FSM_sequential_s_xstate_reg[0]` of `conv_engine_v2` | 9.338 ns, 14 logic levels (6 CARRY4): the input-size sum of `G_XBUF` at layer start |
+| +0.438 ns | `u_setup/s_const_reg[x_org]` | `u_win/s_p_reg[12]_rep__15` | 9.367 ns, 1 LUT, 94 % wiring: into the `s_p` copies of `window_gen` |
+
+- The DSP chain and the high-fanout nets of [section 11.1](#L232) are gone from the worst paths and from the top of the fanout report.
+- **The margin is small.** The next board clock, 111.1 MHz, needs 9 ns; with these paths that is about −0.57 ns (*arithmetic*). It would need at least the two paths above fixed: the size sum split over two clocks, and a register between `s_p` and the read address of `input_buf`.
+- This is a Vivado result, not a board result ([glossary: Vivado timing vs. board result](glossary.md)).
+
+### 11.5 Problems of the rebuild
+
+| What you see | Cause | Fix |
+|---|---|---|
+| After `git pull` the build is for the Ultra96 or cannot open the ROM files | the pull restored `BOARD := ULTRA96` and the relative ROM paths | make the two local edits again ([section 3.2](#L44)) |
+| `read_checkpoint -incremental ... zync-7000-radl.srcs/...` although `AUTO_INCREMENTAL_CHECKPOINT` is 0 | a fixed reference checkpoint on the run | `set_property INCREMENTAL_CHECKPOINT {} [get_runs synth_1]` |
+| "cannot be run because another command is running", no dialog, run finished | the previous console line hangs (here `open_run`, with little free memory) | restart Vivado; close designs before `launch_runs` |
+| Window "invalid argument" (twice) | not found | note the console line before it; it did not affect the build |
+| The `.bin` is older than the `.bit` | `-bin_file` was not set for this build; the `.bin` is left from an earlier export in the same folder | `write_bitstream -force -bin_file <impl_1>/design_1_wrapper_v3_100mhz.bit`; use a new export folder per build |
+| The synthesis top is `conv_accel_bd_zed` after an export | the first, pasted export script | `set_property top design_1_wrapper [current_fileset]`; use the repo script |
+
+### 11.6 Still open
+
+1. Write the `.bin` of this build and copy it to `build/bitstream/`, then the board run of [section 6](#L158): `VERSION 2`, the golden layers bit-exact, `camus_accel`, CYCLES and the frame time at 100 MHz.
+2. The simulated cycles after the fix (`--golden-win`), for [window-unroll.md section 5](plans/window-unroll.md#L119).
+3. Commit the repo version of the export script, so the lab PC can use it.

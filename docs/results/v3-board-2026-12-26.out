@@ -74,3 +74,46 @@ user	0m30.020s
 sys	0m5.180s
 EXIT 0
 sh-4.3# 
+
+# repeat, 2026-12-26 about 21:00: the same bitstream copied again (.bit re-copied at 20:54, header still 20:24:48, converted .bin with the same md5),
+# loaded again into the running board without a Reset, then the same programs; converted with tools/bit2bin.py, sent with tools/board_send.sh
+sh-4.3# cd /tmp; rm -f v3_100mhz.bin; wget -q http://192.168.1.1:8000/v3_100mhz_ new.bin; md5sum v3_100mhz_new.bin; echo WG_DONE
+7b5c088470e7c360b2f239ed5e287217  v3_100mhz_new.bin
+WG_DONE
+sh-4.3# cat v3_100mhz_new.bin > /dev/xdevcfg; cat $D/prog_done; echo 100000000 >  /sys/class/fclk/fclk0/set_rate; cat /sys/class/fclk/fclk0/set_rate; echo PC_DON E
+1
+99999999
+PC_DONE
+sh-4.3# cd /tmp/c; ./armhf/accel_probe ../build/export $OPT; echo EXIT $?
+accelerator: board
+STATUS 0x0 (busy 0, done 0, error 0)
+VERSION 2 (weights in ROM)
+layer registers
+tiny_a: 210 results, CYCLES 5764
+tiny_b: 162 results, CYCLES 4358
+tiny_c: 36 results, CYCLES 864
+tiny_d: 32 results, CYCLES 365
+tiny_e: 100 results, CYCLES 390
+ROM offset errors checked
+all checks pass
+EXIT 0
+sh-4.3# for l in stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc; do ./armhf/accel_ golden ../build/export $l $OPT; done; echo GOLD_DONE
+stem frame f000 on board (VERSION 2): 50176 results, 0 differ, CYCLES 453233: bit-exact
+b1c1 frame f000 on board (VERSION 2): 50176 results, 0 differ, CYCLES 809173: bit-exact
+b1c2 frame f000 on board (VERSION 2): 50176 results, 0 differ, CYCLES 809190: bit-exact
+b2c1 frame f000 on board (VERSION 2): 25088 results, 0 differ, CYCLES 407765: bit-exact
+b2c2 frame f000 on board (VERSION 2): 25088 results, 0 differ, CYCLES 806039: bit-exact
+b2sc frame f000 on board (VERSION 2): 25088 results, 0 differ, CYCLES 407757: bit-exact
+b3c1 frame f000 on board (VERSION 2): 12544 results, 0 differ, CYCLES 404630: bit-exact
+b3c2 frame f000 on board (VERSION 2): 12544 results, 0 differ, CYCLES 804479: bit-exact
+b3sc frame f000 on board (VERSION 2): 12544 results, 0 differ, CYCLES 404622: bit-exact
+GOLD_DONE
+sh-4.3# ./armhf/camus_accel ../build/export 200 $OPT; echo EXIT $?
+frames 200, accelerator: board, VERSION 2
+accuracy 0.9550
+bit-exact vs test_logits.bin: yes (0 of 200 frames differ)
+latency ms: mean 175.617  min 175.502  max 175.848  (whole frame, ARM steps included)
+frames over 33 ms deadline: 200
+accelerator calls 1800 (9.0 per frame), CYCLES 1061372385 (5306862 per frame, clocks of the accelerator)
+EXIT 0
+sh-4.3# 

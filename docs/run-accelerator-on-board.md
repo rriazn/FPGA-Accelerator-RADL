@@ -72,7 +72,7 @@ cat design_1_wrapper.bin > /dev/xdevcfg
 cat $D/prog_done
 ```
 - `is_partial_bitstream` must be `0` (a full bitstream), and `prog_done` must print **`1`**.
-- If not, run `dmesg | tail -20`. A `.bin` in the wrong format is the usual cause; convert the `.bit` with bootgen on the PC (a `full.bif` with `all:{ design_1_wrapper.bit }`, then `bootgen -image full.bif -arch zynq -process_bitstream bin`) and use that file *(check)*.
+- If not, run `dmesg | tail -20`. A `.bin` in the wrong format is the usual cause; convert the `.bit` with bootgen on the PC (a `full.bif` with `all:{ design_1_wrapper.bit }`, then `bootgen -image full.bif -arch zynq -process_bitstream bin`) and use that file *(check)*. Without Vivado, `python3 tools/bit2bin.py <file>.bit <file>.bin` writes the same swapped form; that is the form that loaded on 2026-12-26 ([v3-build-and-board-ubuntu.md section 6](v3-build-and-board-ubuntu.md#L158)). Vivado's own `-bin_file` keeps the `.bit` byte order and was not tried.
 
 ## 6. Set the PL clock (after loading, before running anything)
 

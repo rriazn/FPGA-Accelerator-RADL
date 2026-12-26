@@ -2,7 +2,7 @@
 
 Written for the team. It records the first Vivado build of v3 (task 9 of [window-unroll.md](plans/window-unroll.md#L186)) on 2026-12-26, the traps hit on the way and how each was fixed, so that the next build avoids them. Vivado 2023.2 ran on a separate Linux PC. The board was driven from an Ubuntu laptop as in [connect-to-board.md](connect-to-board.md#L20). The general checklist is [vivado-block-design.md](plans/vivado-block-design.md); this file adds what the v3 build needs and what went wrong.
 
-**State on 2026-12-26:** the v3 netlist is synthesized and passes the check of [section 2](#L15) (96 RAMB36). The first bitstream that reached the board was **v1 by mistake** ([section 4](#L107)). **Timing:** the second routed build meets 10 ns, WNS +0.431 ns, after the RTL fix of the first one's −4.451 ns ([section 11](#L250)). The v3 bitstream has not run on the board yet.
+**State on 2026-12-26:** the v3 netlist is synthesized and passes the check of [section 2](#L15) (96 RAMB36). The first bitstream that reached the board was **v1 by mistake** ([section 4](#L107)). **Timing:** the second routed build meets 10 ns, WNS +0.431 ns, after the RTL fix of the first one's −4.451 ns ([section 11](#L306)). The v3 bitstream has not run on the board yet.
 
 ## 1. In short
 
@@ -10,11 +10,11 @@ Written for the team. It records the first Vivado build of v3 (task 9 of [window
 2. Check the **synthesized netlist** before implementation ([section 2](#L15)), and the **VERSION** line of `accel_probe` on the board: 2 for v3.
 3. The checkout that Vivado reads has two lines that differ from the repo and are never committed: `BOARD := ZEDBOARD` and absolute ROM paths in the wrapper ([section 3.2](#L44)).
 4. Synthesize the block design **Global**, with incremental synthesis **off**, and check that the synthesis top is **`design_1_wrapper`** ([section 3.4](#L87)).
-5. Type console commands one per line, and check that no `$` or `*` got lost on the way ([section 8](#L186)).
+5. Type console commands one per line, and check that no `$` or `*` got lost on the way ([section 8](#L187)).
 
 ## 2. The check: is it v3?
 
-Run it in the Vivado Tcl console with the synthesized or the implemented design open. It has no `$` and no `*` on purpose ([section 8](#L186)):
+Run it in the Vivado Tcl console with the synthesized or the implemented design open. It has no `$` and no `*` on purpose ([section 8](#L187)):
 ```tcl
 puts "top: [get_property top [current_fileset]]"; foreach p {gen_v1.u_engine gen_v2.u_engine gen_core_v3.u_core gen_xbuf.u_xbuf u_rom} { puts "[set p]  [llength [get_cells -hier -quiet [set p]]]" }; puts "RAMB36 [llength [get_cells -hier -quiet -filter {REF_NAME == RAMB36E1}]]"; puts "PS7 [llength [get_cells -hier -quiet -filter {REF_NAME == PS7}]]"
 ```
@@ -26,7 +26,7 @@ puts "top: [get_property top [current_fileset]]"; foreach p {gen_v1.u_engine gen
 | `gen_v2.u_engine`, `gen_core_v3.u_core`, `gen_xbuf.u_xbuf`, `u_rom` | 1 each | 0 each |
 | `RAMB36` | **96** | 0 |
 | `PS7` | 1 | not checked |
-| VERSION from `accel_probe` | 2 (board, 2026-12-26, [section 10](#L214)) | 0 |
+| VERSION from `accel_probe` | 2 (board, 2026-12-26, [section 10](#L218)) | 0 |
 
 - The names come from the generate labels in [conv_accel_top.vhd:141](../vhdl/src/conv_accel_top.vhd#L141) (`gen_v1`, `gen_v2`) and [conv_engine_v2.vhd:211](../vhdl/src/compute-engine/conv_engine_v2.vhd#L211) (`gen_core_v3`). `u_rom` is the `weight_rom`, which only v2, 4.1 and v3 have.
 - `PS7 0` means Vivado synthesized the accelerator alone instead of the block design: the top is wrong ([section 4](#L107)).
@@ -45,7 +45,7 @@ puts "top: [get_property top [current_fileset]]"; foreach p {gen_v1.u_engine gen
 
 All files of `vhdl/src` except `conv_accel_bd.vhd` (the Ultra96 wrapper) and `requant.vhd`, 23 in total, and the two ROM images in `vhdl/src/compute-engine/bram/`. Reference them in the checkout, do not copy them into the project, and remove copies of the old project under `<project>.srcs/.../imports/`. On 2026-12-26 only the files new since v1 were added at first. Vivado then showed `conv_engine_v2` as a second top and could not find `layer_setup`, `loop_nest`, `addr_gen` and `conv_core_v1`.
 
-One command per line, because the console loses `\` continuations ([section 8](#L186)). Replace `<checkout>` with the folder of the repo on the Vivado PC:
+One command per line, because the console loses `\` continuations ([section 8](#L187)). Replace `<checkout>` with the folder of the repo on the Vivado PC:
 ```tcl
 set R <checkout>/vhdl/src
 add_files [list [set R]/quant_pkg.vhd [set R]/camus_pkg.vhd [set R]/axi_pkg.vhd [set R]/conv_accel_top.vhd [set R]/conv_accel_bd_zed.vhd]
@@ -89,8 +89,8 @@ foreach f [get_files -of_objects [get_filesets sources_1] *.vhd] { puts "[get_pr
 | Setting | Tcl | GUI | Why |
 |---|---|---|---|
 | Global synthesis of the block design | `set_property synth_checkpoint_mode None [get_files design_1.bd]`, then `generate_target all [get_files design_1.bd]` | right click `design_1.bd`, *Generate Output Products*, *Global* | With out of context per IP (`Hierarchical`, what the copied project had), `synth_1` saw only a stub of the accelerator and linked an old netlist ([section 4](#L107)). |
-| Incremental synthesis off | `set_property AUTO_INCREMENTAL_CHECKPOINT 0 [get_runs synth_1]` | *Settings > Synthesis > Incremental synthesis*, disable | The copied project took its reference checkpoint from the old project's folder (`zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp`), and Vivado overwrote that file there. `AUTO_INCREMENTAL_CHECKPOINT 0` alone does not remove that reference; also run `set_property INCREMENTAL_CHECKPOINT {} [get_runs synth_1]` ([section 11.3](#L293)). |
-| `.bin` next to the `.bit` | `set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]` | *Settings > Bitstream > -bin_file* | The board loads the `.bin` ([run-accelerator-on-board.md section 5](run-accelerator-on-board.md#L66)). Check it again after resetting the runs: the rebuild of 2026-12-26 wrote no `.bin` ([section 11.3](#L293)). |
+| Incremental synthesis off | `set_property AUTO_INCREMENTAL_CHECKPOINT 0 [get_runs synth_1]` | *Settings > Synthesis > Incremental synthesis*, disable | The copied project took its reference checkpoint from the old project's folder (`zync-7000-radl.srcs/utils_1/imports/synth_1/design_1_wrapper.dcp`), and Vivado overwrote that file there. `AUTO_INCREMENTAL_CHECKPOINT 0` alone does not remove that reference; also run `set_property INCREMENTAL_CHECKPOINT {} [get_runs synth_1]` ([section 11.3](#L349)). |
+| `.bin` next to the `.bit` | `set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]` | *Settings > Bitstream > -bin_file* | The board loads the `.bin` ([run-accelerator-on-board.md section 5](run-accelerator-on-board.md#L66)). Check it again after resetting the runs: the rebuild of 2026-12-26 wrote no `.bin` ([section 11.3](#L349)). |
 | Synthesis top `design_1_wrapper` | `set_property top design_1_wrapper [current_fileset]` | right click `design_1_wrapper`, *Set as Top* | The RTL step of the first export script (`synth_design -rtl -top conv_accel_bd_zed`) made the accelerator the top, and the next synthesis built it alone ([section 4](#L107)). Check the top before every synthesis. |
 
 Then, in this order:
@@ -106,7 +106,7 @@ foreach d [get_designs -quiet] { current_design [set d]; close_design }; catch {
 
 ## 4. The trap of 2026-12-26: a v1 bitstream with a new date
 
-**What happened.** The project was copied from the v1 project with *Save As*, the v3 sources were added, the module refreshed, the wrapper regenerated, and *Generate Bitstream* clicked. `synth_1` finished at 16:34:49, the bitstream at 16:36:58. On the board (Ubuntu laptop, 100 MHz) `accel_probe` printed `VERSION 0 (weights in DDR)` and passed all checks, so the bitstream was v1 ([section 10](#L210) has its numbers).
+**What happened.** The project was copied from the v1 project with *Save As*, the v3 sources were added, the module refreshed, the wrapper regenerated, and *Generate Bitstream* clicked. `synth_1` finished at 16:34:49, the bitstream at 16:36:58. On the board (Ubuntu laptop, 100 MHz) `accel_probe` printed `VERSION 0 (weights in DDR)` and passed all checks, so the bitstream was v1 ([section 10](#L214) has its numbers).
 
 **What was found** (in this order, in the Vivado Tcl console):
 
@@ -152,7 +152,7 @@ source <checkout>/tools/vivado_export_all.tcl
 | `schematic/` | one RTL schematic PDF per module of the accelerator |
 
 - A step that fails is listed in `errors.txt`, the rest still runs. The Vivado option names were not all run in Vivado when the script was written; a first version, pasted into the console, ran through on 2026-12-26.
-- That first export came from the **v1 bitstream** of [section 4](#L107). Export again after the v3 build. The first version also made `conv_accel_bd_zed` the synthesis top, because its RTL step used `-top`. The repo version elaborates the project top, puts the top back if Vivado changes it, and prints the top at the end. After an export with the old version, set the top back to `design_1_wrapper` before the next synthesis. Do not reuse an export folder: on 2026-12-26 a fixed folder name kept the `.bin` of an older build next to the new `.bit` ([section 11.3](#L293)).
+- That first export came from the **v1 bitstream** of [section 4](#L107). Export again after the v3 build. The first version also made `conv_accel_bd_zed` the synthesis top, because its RTL step used `-top`. The repo version elaborates the project top, puts the top back if Vivado changes it, and prints the top at the end. After an export with the old version, set the top back to `design_1_wrapper` before the next synthesis. Do not reuse an export folder: on 2026-12-26 a fixed folder name kept the `.bin` of an older build next to the new `.bit` ([section 11.3](#L349)).
 - The schematics skip instances with `[...]` in the name (for-generate), because `get_cells` reads the brackets as a pattern.
 
 ## 6. Board run from Ubuntu: what differs for v3
@@ -160,11 +160,12 @@ source <checkout>/tools/vivado_export_all.tcl
 The steps are those of [connect-to-board.md](connect-to-board.md#L20) (Step 2 Ubuntu, Step 3, Step 4 *On Ubuntu*), then [run-accelerator-on-board.md sections 2 to 7](run-accelerator-on-board.md#L25). Its section 1 is for Windows; the Ubuntu side of it is in connect-to-board.md. Differences for v3:
 
 - **Package**, from the repo root: `sudo docker run --rm -v "$PWD:/work" -w /work/c radl-tf1 make package-accel` writes `build/board-accel.tar.gz` (3,471,903 bytes on 2026-12-26, built before the rebase of that day; rebuild after any change in `c/`).
-- **Bitstream**: put the `.bin` and `.bit` into `build/bitstream/`, which is git-ignored and served by the file server. Not into the repo root (on 2026-12-26 `v3_zedboard.bit` was left there, untracked). Check its header ([section 2](#L15)), and that the `.bin` is not older than the `.bit` of the build whose timing you checked ([section 11.3](#L293)).
-- **Clock**: `echo 100000000 > /sys/class/fclk/fclk0/set_rate` only if the build has WNS ≥ 0 at 10 ns ([section 7](#L170)). Read it back: `99999999` on 2026-12-26.
+- **Bitstream**: put the `.bin` and `.bit` into `build/bitstream/`, which is git-ignored and served by the file server. Not into the repo root (on 2026-12-26 `v3_zedboard.bit` was left there, untracked). Check its header ([section 2](#L15)), and that the `.bin` is not older than the `.bit` of the build whose timing you checked ([section 11.3](#L349)). **Load a byte-swapped `.bin`** (sync word `66 55 99 aa`): Vivado's `-bin_file` keeps the `.bit` byte order (`aa 99 55 66`), and only the swapped form has been loaded on this board. Make it from the `.bit` with `python3 tools/bit2bin.py <file>.bit build/bitstream/<file>.bin` ([bit2bin.py](../tools/bit2bin.py#L1), no Vivado needed); it also prints the header. Check the result with `xxd <file>.bin | sed -n 4p`: the line must start with `6655 99aa`.
+- **Clock**: `echo 100000000 > /sys/class/fclk/fclk0/set_rate` only if the build has WNS ≥ 0 at 10 ns ([section 7](#L171)). Read it back: `99999999` on 2026-12-26.
 - `MemTotal` on 2026-12-26 with `mem=496M`: 496,944 kB, below the 507,904 kB limit of [run-accelerator-on-board.md section 3](run-accelerator-on-board.md#L53).
 - **Probe with the export folder**: `./armhf/accel_probe ../build/export $OPT`. Only with it does the probe read the ROM images and check the results of the ROM layers ([accel_probe.c:203](../c/accel_probe.c#L203)). The first lines must say `VERSION 2 (weights in ROM)`. **`VERSION 0` means a v1 bitstream: stop**, and see [section 4](#L107).
 - **Golden layers**: `./armhf/accel_golden ../build/export <layer> $OPT` prints `(VERSION 2)` and CYCLES. Compare with the simulated cycles of [window-unroll.md section 5](plans/window-unroll.md#L119), for example `stem` 453,188 and the frame 5,306,477 on the ZedBoard (about 53 ms at 100 MHz). These were simulated before the timing changes of 2026-12-26 (group-sum stage in `pe_lane`, write stage of `input_buf`): every layer with a fill now takes about 2 clocks more, and the exact numbers wait for a new `--golden-win` run.
+- **Scripted console (optional):** instead of typing into `screen`, the run of 2026-12-26 was driven from a PC terminal with [board_send.sh](../tools/board_send.sh#L1). Set the port once (`stty -F $PORT 115200 raw -echo -echoe -echok -ixon cs8 -cstopb -parenb`), keep one reader on it (`cat $PORT >> board.log &`), then send each line with `tools/board_send.sh "<command>; echo DONE" DONE`. It sends one character every 4 ms, because lines written at once lost characters in the board's UART input. Only *Reset* still needs a hand: a loop that sends Enter every 0.2 s catches U-Boot's 3 s countdown.
 - **`camus_accel`**: start with 10 frames. Its latency covers the whole frame with the ARM steps ([camus_accel.c:282](../c/camus_accel.c#L282)); the accelerator part is CYCLES per frame divided by the clock ([camus_accel.c:284](../c/camus_accel.c#L284)), the rest is ARM time.
 
 ## 7. Which clock for v3
@@ -204,17 +205,20 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 | `synth_design -top conv_accel_bd_zed`, log `conv_accel_bd_zed.vds`, `PS7 0`, or the top is `conv_accel_bd_zed` after an export | an export with the first version of the script (`synth_design -rtl -top`) made the accelerator the top | `set_property top design_1_wrapper [current_fileset]` |
 | `read_checkpoint -auto_incremental ... zync-7000-radl.srcs/...`, `Replacing file .../zync-7000-radl.srcs/...` | incremental synthesis with the old project's reference | `AUTO_INCREMENTAL_CHECKPOINT 0` ([section 3.4](#L87)) |
 | `smartconnect_1 ... Low-area mode ... WRAP bursts are not supported` | register path, single accesses only | nothing |
-| `ERROR: [Common 17-162] Invalid option value specified for 'design'` | a `$` was lost on the way into the console | [section 8](#L186) |
-| `invalid command name "<path>"` | a `\` line continuation was lost | [section 8](#L186) |
+| `ERROR: [Common 17-162] Invalid option value specified for 'design'` | a `$` was lost on the way into the console | [section 8](#L187) |
+| `invalid command name "<path>"` | a `\` line continuation was lost | [section 8](#L187) |
+| Unsure which `.bin` the board takes; the `.bin` from Vivado starts `aa99 5566` at byte 0x30 | `write_bitstream -bin_file` keeps the `.bit` byte order | `tools/bit2bin.py` on the `.bit`; the swapped `.bin` loaded with `prog_done` 1 ([section 6](#L158)) |
+| A scripted command arrives with letters missing (`mount-t devtmpfs devt mpfs`, `ech IF_OK`) | the whole line written at once overruns the board's UART input | send one character every 4 ms, as [board_send.sh](../tools/board_send.sh#L1) does |
+| `sh: echo: write error: Invalid argument` at `echo fclk0 > $D/fclk_export` | `fclk0` is already exported (a second bitstream loaded without a Reset) | nothing; read `set_rate` back as usual |
 
 ## 10. Results of 2026-12-26
 
-**Build:** Vivado 2023.2, `xc7z020clg484-1`, project copied from the v1 project, `FCLK_CLK0` 100 MHz. v3 synthesized: the check of [section 2](#L15) passed with 96 RAMB36 and `PS7 1`. First routed build: WNS −4.451 ns. After the RTL fix the second routed build (commit `cdfd7c6`, bitstream 20:04:06) meets 10 ns: WNS +0.431 ns, TNS 0, WHS +0.023 ns, DSP 20, RAMB36 96, RAMB18 1, 7,526 LUT cells, 8,972 FF ([section 11.4](#L307)).
+**Build:** Vivado 2023.2, `xc7z020clg484-1`, project copied from the v1 project, `FCLK_CLK0` 100 MHz. v3 synthesized: the check of [section 2](#L15) passed with 96 RAMB36 and `PS7 1`. First routed build: WNS −4.451 ns. After the RTL fix the second routed build (commit `cdfd7c6`, bitstream 20:04:06) meets 10 ns: WNS +0.431 ns, TNS 0, WHS +0.023 ns, DSP 20, RAMB36 96, RAMB18 1, 7,526 LUT cells, 8,972 FF ([section 11.4](#L363)).
 
-**Board, v3 (*measured*, 2026-12-26 evening):** bitstream `design_1_wrapper_v3_100mhz.bit`, header 20:24:48. It was written with `write_bitstream -force -bin_file` from the routed run of the table in [section 11.4](#L307); Vivado with that run open printed `WNS 0.431  run 0.431291`. The `.bin` that Vivado wrote is not byte-swapped (`aa 99 55 66`), so the board got a swapped `.bin` made from the `.bit` (sync word `66 55 99 aa`, the format that loaded earlier that day). Package `build/board-accel.tar.gz` of 15:06 (no change in `c/` since, and the ROM images in it have the same md5 as the ones the bitstream was built from). Same boot as above: `mem=496M`, `MemTotal` 496,944 kB, `prog_done` 1, `set_rate` 100000000 read back 99,999,999. Full console log: [results/v3-board-2026-12-26.out](results/v3-board-2026-12-26.out#L1).
+**Board, v3 (*measured*, 2026-12-26 evening):** bitstream `design_1_wrapper_v3_100mhz.bit`, header 20:24:48. It was written with `write_bitstream -force -bin_file` from the routed run of the table in [section 11.4](#L363); Vivado with that run open printed `WNS 0.431  run 0.431291`. The `.bin` that Vivado wrote is not byte-swapped (`aa 99 55 66`), so the board got a swapped `.bin` made from the `.bit` (sync word `66 55 99 aa`, the format that loaded earlier that day). Package `build/board-accel.tar.gz` of 15:06 (no change in `c/` since, and the ROM images in it have the same md5 as the ones the bitstream was built from). Same boot as above: `mem=496M`, `MemTotal` 496,944 kB, `prog_done` 1, `set_rate` 100000000 read back 99,999,999. Full console log: [results/v3-board-2026-12-26.out](results/v3-board-2026-12-26.out#L1).
 
 - `accel_probe ../build/export $OPT`: **`VERSION 2 (weights in ROM)`**, `ROM offset errors checked`, `all checks pass`. CYCLES `tiny_a` 5,764, `tiny_b` 4,358, `tiny_c` 865, `tiny_d` 366, `tiny_e` 391 (v1 at the same clock: 355,768 to 10,161, table below).
-- **All nine golden layers bit-exact** (frame f000). CYCLES against the simulation of [window-unroll.md section 5](plans/window-unroll.md#L119), which was made before the timing fix of [section 11.2](#L279):
+- **All nine golden layers bit-exact** (frame f000). CYCLES against the simulation of [window-unroll.md section 5](plans/window-unroll.md#L119), which was made before the timing fix of [section 11.2](#L335):
 
 | Layer | CYCLES on the board | Simulated, ZedBoard (2026-12-15) | Difference |
 |---|---|---|---|
@@ -231,9 +235,10 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 
   About 2 clocks per layer come from the two new pipeline stages; the rest is probably the real DDR, slower than the simulated memory in the fill and the writes (*not separated*). The board is within 0.01 % of the simulation on every layer.
 - **`camus_accel ../build/export 200 $OPT`, the whole test set:** accuracy **0.9550**, `bit-exact vs test_logits.bin: yes (0 of 200 frames differ)`, latency per frame mean **175.612 ms** (min 175.473, max 175.824, whole frame with the ARM steps), 200 of 200 frames over the 33 ms deadline, 9 accelerator calls and **5,306,863 CYCLES per frame**. Wall time 35.2 s. A first run with 10 frames gave mean 175.586 ms, bit-exact.
-- **Where the frame time goes** (*arithmetic*): accelerator 5,306,863 clocks / 99,999,999 Hz = **53.07 ms**, the ARM part the remaining **122.5 ms (70 %)**. The accelerator part matches the 53.1 ms of [section 7](#L170).
+- **Repeat (about 21:00, the same bitstream):** the `.bit` was copied again at 20:54, but its header still says 20:24:48 and the converted `.bin` has the same md5 (`7b5c0884…`), so it is the same build. Loaded again without a Reset, then the same programs: `accel_probe` all checks pass (`tiny_c` 864, `tiny_d` 365, `tiny_e` 390, one clock less than the first run), all nine golden layers bit-exact with a sum of **5,306,888** CYCLES (first run 5,306,886; single layers moved between −9 and +17 clocks), `camus_accel` 200 frames: accuracy 0.9550, bit-exact, mean **175.617 ms** (min 175.502, max 175.848), 5,306,862 CYCLES per frame. The two runs differ by 0.003 % in frame time and 0.0004 % in clocks: the result is repeatable, and the few clocks of spread per layer are the DDR's.
+- **Where the frame time goes** (*arithmetic*): accelerator 5,306,863 clocks / 99,999,999 Hz = **53.07 ms**, the ARM part the remaining **122.5 ms (70 %)**. The accelerator part matches the 53.1 ms of [section 7](#L171).
 - **Against earlier results** (*arithmetic*): v1 took 33.8 s per frame at a 70 MHz request ([run-accelerator-on-board.md section 6](run-accelerator-on-board.md#L92)), so v3 is about 190 times faster per frame. The CPU-only `camus_naive_O2` took about 1,376 ms per frame ([board-session.md section 2b](board-session.md#L89)), so v3 is about 7.8 times faster.
-- **Consequence for the clock ([section 7](#L170), "Order"):** the ARM part, not the accelerator, sets the frame time now. At 166.7 MHz the accelerator part would drop to about 32 ms, but the frame would still take about 154 ms (*arithmetic*, ARM time held fixed). The next gain is in the ARM steps (uncached `/dev/mem` buffer, [board_platform.c:66](../c/board_platform.c#L66)), not a faster PL clock.
+- **Consequence for the clock ([section 7](#L171), "Order"):** the ARM part, not the accelerator, sets the frame time now. At 166.7 MHz the accelerator part would drop to about 32 ms, but the frame would still take about 154 ms (*arithmetic*, ARM time held fixed). The next gain is in the ARM steps (uncached `/dev/mem` buffer, [board_platform.c:66](../c/board_platform.c#L66)), not a faster PL clock.
 
 **Board, the v1 bitstream of [section 4](#L107)** (old v1 netlist, sources unknown), `accel_probe` at `set_rate` 99,999,999 Hz, `prog_done` 1, `MemTotal` 496,944 kB, all checks pass:
 
@@ -246,6 +251,57 @@ Accelerator time per frame (arithmetic from the simulated clocks; the writes are
 | `tiny_e` | 100 | 10,161 | 101.6 | 72 |
 
 The MACs and the 10 MHz column are from [vivado-block-design.md:105](plans/vivado-block-design.md#L105); the clocks per MAC at 100 MHz are arithmetic. More clocks per MAC at the faster clock fit a DDR wait that is fixed in time ([run-accelerator-on-board.md:93](run-accelerator-on-board.md#L93)). Which commit this netlist was built from is not known, so it is not a result for any recorded v1 build.
+
+### 10.1 What the v3 board run showed
+
+Confirmed:
+1. **v3 is correct on the hardware.** All nine golden layers bit-exact, all 200 test frames bit-exact against `test_logits.bin`, accuracy 0.9550 as the software model. Twice.
+2. **100 MHz holds on the board, not only in Vivado.** WNS +0.431 ns on paper, and no error in two full runs at 99,999,999 Hz.
+3. **The prediction held.** Accelerator part 53.07 ms against 53.1 ms predicted, every layer within 0.01 % of the simulated clocks ([section 10.2](#L274)). Earlier predictions of this project were often far off (v1's address-generation rewrite, [addr-gen-rewrite.md](plans/addr-gen-rewrite.md#L81)).
+4. **DDR no longer matters for the accelerator.** The real DDR adds about 40 to 50 clocks per layer to the fill and the writes. In v1 the DDR wait was almost all of the time (about 60 clocks per MAC at 66.7 MHz).
+
+New:
+
+5. **The bottleneck has moved to the ARM.** Of 175.6 ms per frame the accelerator takes 53.1 ms; the other **122.5 ms (70 %)** is the ARM's part: preparing the layer inputs, reading the results and the steps that still run on the CPU, all through the uncached `/dev/mem` buffer ([board_platform.c:66](../c/board_platform.c#L66)). [Section 7](#L171) only said it *may* be large; it is the larger part.
+6. **A faster PL clock gains little now.** At 166.7 MHz the accelerator part would be about 32 ms, the frame still about 154 ms (*arithmetic*, ARM time held fixed). The next gain is on the ARM side: cached buffers, fewer copies, or the remaining steps moved into the PL.
+7. **33 ms is still out of reach:** 175.6 ms is 5.3 times the deadline. The accelerator part alone (53.1 ms) is 1.6 times.
+
+Two build traps it caught:
+
+8. **A bitstream with today's date can hold an old build.** The first `.bit` of the day read `VERSION 0` on the board: a v1 netlist ([section 4](#L107)). The VERSION line of `accel_probe` caught it before any layer ran.
+9. **Vivado's `.bin` has the other byte order.** The board loaded a byte-swapped `.bin` made with [bit2bin.py](../tools/bit2bin.py#L1); Vivado's `-bin_file` output was not tried ([section 6](#L158)).
+
+### 10.2 Hypothesis and measurement
+
+What was expected before the run (*estimate* or simulation, with its source), next to what the board gave (*measured*, 2026-12-26, two runs):
+
+| Claim | Expected before the run | Measured | Verdict |
+|---|---|---|---|
+| The bitstream is v3 | `VERSION 2`, netlist check of [section 2](#L15) passed | `VERSION 2 (weights in ROM)` | holds |
+| 100 MHz works | WNS +0.431 ns at 10 ns ([section 11.4](#L363)) | 99,999,999 Hz, bit-exact everywhere, twice | holds |
+| Clocks per frame | 5,306,477 simulated ([window-unroll.md section 5](plans/window-unroll.md#L119)) plus about 2 per layer for the two new pipeline stages, about 18 | golden sum 5,306,886 and 5,306,888; `camus_accel` 5,306,863 and 5,306,862 | holds within 0.008 %; about 390 clocks more than expected, the real DDR (*not separated* until the new `--golden-win` run) |
+| Effect of the real DDR | "a few percent more clocks, mostly in the stem", the stem being closest to the write limit (expected on 2026-12-26 before the run) | +41 to +51 clocks per layer, at most 0.013 % (`b2sc`); the stem +42, not the largest | far smaller than expected |
+| Accelerator time per frame | 53.1 ms at 100 MHz ([section 7](#L171)) | 53.07 ms | holds |
+| Gain over 4.1 | 9 MACs per clock, but the stem and the three 1×1 layers stay at one per clock: 37.38 M / 5.27 M ≈ 7.1 times fewer clocks ([window-unroll.md section 5](plans/window-unroll.md#L119)) | 37,419,021 (4.1, simulated, [input-buffers.md:411](plans/input-buffers.md#L411)) / 5,306,863 = 7.05 | holds (the 4.1 side is a simulation) |
+| Every layer compute-bound | yes ([window-unroll.md section 5](plans/window-unroll.md#L119)) | every layer within 51 clocks of its compute-plus-fill simulation | holds |
+| ARM part of the frame | "may be a large part of the frame (*not measured*)" ([section 7](#L171)) | 122.5 ms of 175.6 ms, 70 % | holds, and it is the larger part |
+| Frame time against the deadline | 33 ms needs about 166.7 MHz or task 4.3 ([section 7](#L171)), ARM part ignored | 175.6 ms, 5.3 times over | the ARM part, not the clock, is now the obstacle |
+| Repeatability | not predicted | frame time 175.612 and 175.617 ms (0.003 %), clocks per frame 5,306,863 and 5,306,862 | repeatable |
+
+### 10.3 All versions compared
+
+Frame times on the ZedBoard. *Measured* only where a board run is recorded; the other rows are the plans' expectations, kept so that each step's promise stands next to its result.
+
+| Version | Expected before the board (source) | Measured on the board | v3 faster by |
+|---|---|---|---|
+| CPU only, `camus_naive_O2` | — | 1,376 ms per frame ([board-session.md section 2b](board-session.md#L89)) | **7.8 times** per frame |
+| v1, everything from DDR | about 0.8 G clocks per frame from simulation, 80 s at 10 MHz ([vivado-block-design.md:109](plans/vivado-block-design.md#L109)) | 2,245,339,410 clocks, **33.8 s** per frame at about 66.7 MHz ([run-accelerator-on-board.md section 6](run-accelerator-on-board.md#L92)) | **192 times** per frame, 423 times in clocks; about 140 times against v1's extrapolated 25 s at 100 MHz |
+| v2, weights in ROM | about 30 clocks per MAC, about 17 s per frame at 66.7 MHz ([weights-in-bram.md:304](plans/weights-in-bram.md#L304)) | not built for the board, not run ([input-buffers.md:28](plans/input-buffers.md#L28)) | about 97 times (*estimate* against measured) |
+| 4.1, input buffer, 1 MAC per clock | 37.4 M clocks, 0.37 s on the accelerator at 100 MHz ([input-buffers.md:87](plans/input-buffers.md#L87)); simulated 37,419,021 ([input-buffers.md:411](plans/input-buffers.md#L411)) | not built for the board, not run | 7.05 times in clocks; about 2.8 times per frame (*estimate*: 374 ms plus the same 122.5 ms of ARM time) |
+| **v3**, 9 MACs per clock | 5,306,477 clocks, 53.1 ms on the accelerator ([window-unroll.md section 5](plans/window-unroll.md#L119)) | **5,306,863 clocks, 53.07 ms on the accelerator, 175.6 ms per frame** at 100 MHz, accuracy 0.9550 | — |
+
+- v1 and v3 ran at different clocks (about 66.7 and 100 MHz). The clock ratio of 423 does not remove that: v1 needs more clocks the faster it runs, because its DDR wait is fixed in time ([run-accelerator-on-board.md:93](run-accelerator-on-board.md#L93)).
+- The v2 and 4.1 rows need their own Vivado builds (`G_XBUF => false, G_WIN => false` and `G_XBUF => true, G_WIN => false` in [conv_accel_bd_zed.vhd:92-93](../vhdl/src/conv_accel_bd_zed.vhd#L92-L93)) and board runs; open as task 9 of [window-unroll.md](plans/window-unroll.md#L186).
 
 ## 11. Timing closure at 100 MHz (2026-12-26)
 
@@ -325,7 +381,7 @@ The worst paths now, both met:
 | +0.431 ns | `u_regs/s_regs_reg[9][14]` (a layer register) | `FSM_sequential_s_xstate_reg[0]` of `conv_engine_v2` | 9.338 ns, 14 logic levels (6 CARRY4): the input-size sum of `G_XBUF` at layer start |
 | +0.438 ns | `u_setup/s_const_reg[x_org]` | `u_win/s_p_reg[12]_rep__15` | 9.367 ns, 1 LUT, 94 % wiring: into the `s_p` copies of `window_gen` |
 
-- The DSP chain and the high-fanout nets of [section 11.1](#L254) are gone from the worst paths and from the top of the fanout report.
+- The DSP chain and the high-fanout nets of [section 11.1](#L310) are gone from the worst paths and from the top of the fanout report.
 - **The margin is small.** The next board clock, 111.1 MHz, needs 9 ns; with these paths that is about −0.57 ns (*arithmetic*). It would need at least the two paths above fixed: the size sum split over two clocks, and a register between `s_p` and the read address of `input_buf`.
 - This is a Vivado result, not a board result ([glossary: Vivado timing vs. board result](glossary.md)).
 
@@ -342,6 +398,6 @@ The worst paths now, both met:
 
 ### 11.6 Still open
 
-1. ~~Write the `.bin` of this build and copy it to `build/bitstream/`, then the board run of [section 6](#L158)~~ **Done 2026-12-26** ([section 10](#L210)): `VERSION 2`, all nine golden layers bit-exact, `camus_accel` bit-exact on 200 frames with accuracy 0.9550, 5,306,863 CYCLES and 175.6 ms per frame at 100 MHz (53.1 ms of it the accelerator).
+1. ~~Write the `.bin` of this build and copy it to `build/bitstream/`, then the board run of [section 6](#L158)~~ **Done 2026-12-26** ([section 10](#L214)): `VERSION 2`, all nine golden layers bit-exact, `camus_accel` bit-exact on 200 frames with accuracy 0.9550, 5,306,863 CYCLES and 175.6 ms per frame at 100 MHz (53.1 ms of it the accelerator).
 2. The simulated cycles after the fix (`--golden-win`), for [window-unroll.md section 5](plans/window-unroll.md#L119).
 3. Commit the repo version of the export script, so the lab PC can use it.

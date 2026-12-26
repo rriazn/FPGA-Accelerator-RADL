@@ -183,7 +183,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | 6 | Write FSM. **Done 2026-12-15.** | `conv_engine_v2`, `tb_conv_engine_axi` | all existing runs bit-exact; the 4.1 stem drops from 651,225 to 453,181 cycles (ZedBoard). Also fixed: a read error in the same clock as a clean write response was lost |
 | 7 | Engine. **Done 2026-12-15.** | `conv_engine_v2`, `conv_accel_top`, both wrappers, the three engine testbenches | the runs below pass on both boards |
 | 8 | Golden layers. **Done 2026-12-15.** | `run_axi_regression.sh` (`--golden-win`) | nine golden layers bit-exact on both boards, 5,306,477 cycles per frame (ZedBoard) and 5,287,666 (Ultra96) |
-| 9 | Vivado and board | all three rows from one commit | DSP, BRAM and WNS at 10 ns; `accel_probe` passes, `accel_golden` and `camus_accel` bit-exact; CYCLES against [section 5](#5-expected-result) |
+| 9 | Vivado and board. **In progress 2026-12-26:** v3 synthesized in Vivado, the netlist check passes with 96 RAMB36 (Yosys: about 78, [line 165](#L165)); WNS and the board run are open ([v3-build-and-board-ubuntu.md](../v3-build-and-board-ubuntu.md#L210)). | all three rows from one commit | DSP, BRAM and WNS at 10 ns; `accel_probe` passes, `accel_golden` and `camus_accel` bit-exact; CYCLES against [section 5](#5-expected-result) |
 | 10 | Docs | [vhdl-modules.md](vhdl-modules.md), the [4.2 row](vhdl-accelerator-tasks.md#L94), the [glossary](../glossary.md), results table | "planned" is gone from all of them |
 
 **Task 4, cases:** kernels 1×1, 3×3, 1×3 and 2×2; stride 1 and 2; padding; L = 1 and 16; C not a multiple of 16; a 1-clock memory, and one with random latency and random ready.

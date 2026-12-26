@@ -111,6 +111,7 @@ cd /tmp; wget http://192.168.1.1:8000/board.tar.gz; tar xzf board.tar.gz; cd c; 
   Without the first two lines the boot ends in `Kernel panic - not syncing: VFS: Unable to mount root fs` (`Please append a correct "root=" boot option`): U-Boot relocates the ramdisk to just below 512 MB, which is above the 496 MB the kernel is allowed to use with `mem=496M`, so the kernel drops it (likely cause, the kernel's `initrd extends beyond end of memory` line was not looked at). The programs then use `--mem 0x1F000000:0x1000000`. **Check that it took effect before using that range:** `cat /proc/cmdline` must contain `mem=496M` and `grep MemTotal /proc/meminfo` must be below 507904 kB (a full 512 MB board shows about 513000 kB, seen on 2026-11-18 when the line was typed without `mem=`). The root file system and `/tmp` are in RAM, so memory the kernel still owns can hold your files, and the accelerator writing there would corrupt them.
 - In Step 4 (PC): build the package with `make package-accel` in `c/` (Docker) and copy `board-accel.tar.gz` and the bitstream (`.bit.bin`) the same way as `board.tar.gz`, from the same `build/` folder.
 - On the board, after copying: load the bitstream, set the PL clock, then run `accel_probe` first. The commands and what to check are in [run-accelerator-on-board.md](run-accelerator-on-board.md) sections 5 to 7.
+- **v3 (weights in ROM) from Ubuntu:** the Vivado build, its traps and what differs on the board are in [v3-build-and-board-ubuntu.md](v3-build-and-board-ubuntu.md). The probe then needs the export folder (`./armhf/accel_probe ../build/export $OPT`) and must print `VERSION 2` ([section 6](v3-build-and-board-ubuntu.md#L158)).
 
 ## Step 5: Stop the board
 Linux runs from RAM, so the board can be switched off once the SD card is safe.
@@ -143,6 +144,7 @@ Then switch the board off with the power switch and unplug the cables.
 | A `board_run.sh` run shows no results and no prompt | The console output stopped; the run itself can still finish. Cause not confirmed | Press Enter, then read the results with `cat results_*` |
 | `make: *** No rule to make target 'package'` | Not run from the project root | `cd` to the project root |
 | `arm-linux-gnueabihf-gcc: Command not found` | The Docker image is older than the Dockerfile | `sudo docker build -t radl-tf1 python` from the project root |
+| `accel_probe` prints `VERSION 0` with a bitstream built for v3 (seen 2026-12-26) | Vivado linked an old v1 netlist into the build | Rebuild as in [v3-build-and-board-ubuntu.md section 4](v3-build-and-board-ubuntu.md#L107) and check the netlist first ([section 2](v3-build-and-board-ubuntu.md#L15)) |
 
 **No traffic at 1 Gb/s.** On 2026-11-04, traffic failed twice at 1 Gb/s with the profile up. It worked once the link came up at 100 Mb/s by itself, and the cause is not confirmed. If this happens again, try limiting the PC to 100 Mb/s, which has not been tested yet:
 ```bash

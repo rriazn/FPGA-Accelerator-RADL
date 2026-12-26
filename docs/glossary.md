@@ -8,7 +8,8 @@ Files covered so far: [axi_master_rd.vhd](../vhdl/src/interface/axi_master_rd.vh
 [axi_ddr_master.vhd](../vhdl/src/interface/axi_ddr_master.vhd),
 [axi_skid.vhd](../vhdl/src/interface/axi_skid.vhd),
 [sync_fifo.vhd](../vhdl/src/interface/sync_fifo.vhd), [full-burst-plan.md](full-burst-plan.md),
-[timing-100mhz-2026-12-08.md](timing-100mhz-2026-12-08.md), [input-buffers.md](plans/input-buffers.md), [input_buf.vhd](../vhdl/src/compute-engine/input_buf.vhd), [window-unroll.md](plans/window-unroll.md); compute and network terms from
+[timing-100mhz-2026-12-08.md](timing-100mhz-2026-12-08.md), [input-buffers.md](plans/input-buffers.md), [input_buf.vhd](../vhdl/src/compute-engine/input_buf.vhd), [window-unroll.md](plans/window-unroll.md),
+[v3-build-and-board-ubuntu.md](v3-build-and-board-ubuntu.md), [vivado_export_all.tcl](../tools/vivado_export_all.tcl); compute and network terms from
 [architecture-spec.md](plans/architecture-spec.md), [vhdl-modules.md](plans/vhdl-modules.md) and
 [quantize.py](../python/quantize.py).
 
@@ -526,6 +527,22 @@ This design in these terms:
 | **WHS / THS (hold)** | The same for hold: a signal must not change too soon after the clock edge. Hold does not depend on the clock period, so a slower clock does not fix a hold failure ([timing-100mhz-2026-12-08.md:17](timing-100mhz-2026-12-08.md#L17)). |
 | **Routed** | Design state after place and route: the wire delays are real. The timing of a synthesized design (before routing) only estimates them and is too optimistic ([timing-100mhz-2026-12-08.md:14](timing-100mhz-2026-12-08.md#L14)). |
 | **Vivado timing vs. board result** | Met timing in Vivado says the PL logic is fast enough on paper. It is not a board result: the board clock, the PS side and the loaded bitstream are not part of it ([timing-100mhz-2026-12-08.md:5](timing-100mhz-2026-12-08.md#L5), [section 3](timing-100mhz-2026-12-08.md#L31)). |
+
+## Vivado build
+
+Terms of the first v3 build in Vivado (2026-12-26, [v3-build-and-board-ubuntu.md](v3-build-and-board-ubuntu.md)). They hold for every version's block design build unless the entry names one.
+
+| Term | Meaning |
+|---|---|
+| **Module reference** | An RTL module placed directly in the block design, here the wrapper `conv_accel_bd_zed` ([vivado-block-design.md:49](plans/vivado-block-design.md#L49)). Vivado reads its ports without the packages, so the wrappers have literal port widths. In the netlist it sits under `design_1_i/conv_accel_bd_zed_0/U0`. |
+| **Global / out of context (OOC) synthesis** | How Vivado synthesizes the blocks of a block design, set by `synth_checkpoint_mode` of `design_1.bd`. `None` (Global): everything in `synth_1`. `Hierarchical` (out of context per IP): each block in a run of its own, its netlist linked into `synth_1`. The v3 build uses Global ([v3-build-and-board-ubuntu.md:87](v3-build-and-board-ubuntu.md#L87)). |
+| **Stub** | An empty module with only the ports of a block, read by `synth_1` when the block's netlist comes from elsewhere (`..._stub.vhdl` in the log). A stub of the accelerator in the `synth_1` log means its sources were not synthesized there ([v3-build-and-board-ubuntu.md:107](v3-build-and-board-ubuntu.md#L107)). |
+| **Stale netlist** | A netlist of older sources that Vivado links instead of synthesizing the current ones. On 2026-12-26 it turned v3 sources into a v1 bitstream with a new date; the engine check catches it ([v3-build-and-board-ubuntu.md:107](v3-build-and-board-ubuntu.md#L107)). |
+| **Incremental synthesis** | Vivado reuses the parts of an earlier synthesis (the reference checkpoint) whose sources did not change. Off for the v3 build: the copied project's reference lay in the old project's folder ([v3-build-and-board-ubuntu.md:87](v3-build-and-board-ubuntu.md#L87)). |
+| **Synthesis top** | The top of `sources_1`: `design_1_wrapper` for the block design. With `conv_accel_bd_zed` as top Vivado synthesizes the accelerator alone, without the PS (`PS7 0` in the engine check). |
+| **Engine check** | A Tcl line that counts `gen_v1.u_engine`, `gen_v2.u_engine`, `gen_core_v3.u_core`, `gen_xbuf.u_xbuf`, `u_rom`, RAMB36 and PS7 in the netlist, run before implementation. v3, synthesized 2026-12-26: 0, 1, 1, 1, 1, 96, 1 ([v3-build-and-board-ubuntu.md:15](v3-build-and-board-ubuntu.md#L15)). |
+| **Bitstream header** | The first bytes of a `.bit`: design, Vivado version, part, build date and time, readable with `head -c 160` and `strings`. It tells which build a file is, not what the build contains. |
+| **Export (`export_all`)** | [vivado_export_all.tcl](../tools/vivado_export_all.tcl): writes every report, netlist, the block design and the sources of a finished build to `exports/` next to the project folder ([v3-build-and-board-ubuntu.md:132](v3-build-and-board-ubuntu.md#L132)). |
 
 ## Plan references and codes
 

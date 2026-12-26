@@ -1,6 +1,6 @@
 # Vivado block design for the v1 accelerator: checklist (task 3.3)
 
-Status: a checklist to follow by hand, written 2026-11-10 and revised 2026-11-18 for the **ZedBoard** (Zynq-7000 XC7Z020), the board in the lab and the first target. The Ultra96 values are kept in the table and in section 9, because the Ultra96 stays the final target. It was written without Vivado access, **nothing here has been run in Vivado** except what is said in section 4a. Facts marked *(check)* are from memory; confirm them in the tool and in UG585 (Zynq-7000), and correct this file. The register map is in [axi-interfaces.md section 6](axi-interfaces.md#6-register-map-proposal-implemented-in-axi_lite_regs), the top level in [vhdl-modules.md](vhdl-modules.md#conv_accel_top-task-23), the board differences in [axi-ddr-master.md section 3](axi-ddr-master.md#3-platforms), how to reach the board in [connect-to-board.md](../connect-to-board.md).
+Status: a checklist to follow by hand, written 2026-11-10 and revised 2026-11-18 for the **ZedBoard** (Zynq-7000 XC7Z020), the board in the lab and the first target. The Ultra96 values are kept in the table and in section 9, because the Ultra96 stays the final target. It was written without Vivado access, **nothing here has been run in Vivado** except what is said in section 4a. Facts marked *(check)* are from memory; confirm them in the tool and in UG585 (Zynq-7000), and correct this file. The register map is in [axi-interfaces.md section 6](axi-interfaces.md#6-register-map-proposal-implemented-in-axi_lite_regs), the top level in [vhdl-modules.md](vhdl-modules.md#conv_accel_top-task-23), the board differences in [axi-ddr-master.md section 3](axi-ddr-master.md#3-platforms), how to reach the board in [connect-to-board.md](../connect-to-board.md). **First Vivado build of v3 (2026-12-26):** the steps that worked, the traps (a copied project linked an old v1 netlist, the relative ROM paths were not found, the synthesis top changed) and the check of the synthesized netlist are in [v3-build-and-board-ubuntu.md](../v3-build-and-board-ubuntu.md).
 
 | | **ZedBoard** (first target) | Ultra96 (later) |
 |---|---|---|
@@ -85,6 +85,7 @@ The wrapper exists because Vivado reads the ports of a module reference without 
 ## 4. Build
 
 - [ ] Run synthesis. Look at the messages for inferred latches, ignored attributes, and RAM inference of the FIFOs in the masters (check how Vivado maps them, it should not use many BRAMs).
+- [ ] Before implementation, check that the synthesized netlist is the version you meant: the check line and its expected values for v3 are in [v3-build-and-board-ubuntu.md section 2](../v3-build-and-board-ubuntu.md#L15). On 2026-12-26 a copied project built a v1 bitstream from v3 sources ([section 4](../v3-build-and-board-ubuntu.md#L107)).
 - [ ] Run implementation, then bitstream. For loading from Linux also tick *Settings > Bitstream > `-bin_file`* so a `.bin` is written next to the `.bit` *(check)*.
 - [ ] Fill in the **results sheet** (section 7).
 

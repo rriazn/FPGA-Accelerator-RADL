@@ -1,6 +1,6 @@
 # Run the v1 accelerator on the ZedBoard: commands, start to finish
 
-Written for the team. This is the sequence that worked on 2026-11-18 (at 10 MHz). Updated 2026-11-25 for the bitstream with the new address generation: the whole network ran bit-exact with a clock request of 70 MHz (about 66.7 MHz real, 33.8 s per frame); 75 MHz failed in `b2c2`, see section 6. The board is reached as in [connect-to-board.md](connect-to-board.md) (UART on the micro USB, Ethernet cable, PC on Windows). Why each step is needed, and what went wrong on the way, is in [v1-bringup-2026-11-18.md](v1-bringup-2026-11-18.md) and [plans/vivado-block-design.md](plans/vivado-block-design.md).
+Written for the team. This is the sequence that worked on 2026-11-18 (at 10 MHz). Updated 2026-11-25 for the bitstream with the new address generation: the whole network ran bit-exact with a clock request of 70 MHz (about 66.7 MHz real, 33.8 s per frame); 75 MHz failed in `b2c2`, see section 6. The board is reached as in [connect-to-board.md](connect-to-board.md) (UART on the micro USB, Ethernet cable, PC on Windows). Why each step is needed, and what went wrong on the way, is in [v1-bringup-2026-11-18.md](v1-bringup-2026-11-18.md) and [plans/vivado-block-design.md](plans/vivado-block-design.md). For a v3 bitstream and a PC on Ubuntu, the differences and the Vivado traps of 2026-12-26 are in [v3-build-and-board-ubuntu.md](v3-build-and-board-ubuntu.md).
 
 Replace `design_1_wrapper.bin` with the name of your bitstream. Stop at the first check that fails.
 

@@ -9,8 +9,8 @@
 -- i_ce = 1: the addresses are sampled and the data shows up in the next cycle; i_ce = 0: the data holds
 -- i_ce = 0 freezes the terms and the MACs, the loader of window_gen goes on; if the window of a term is not loaded yet, the
 -- core keeps the term and sends a bubble, so i_ce can stay 1 and the last result always comes out
--- pipeline, every stage moves with i_ce: term, memory data, operands, products, tree sum, accumulator (the last four
--- belong to pe_lane)
+-- pipeline, every stage moves with i_ce: term, memory data, operands, products, group sums, tree sum, accumulator (the last
+-- five belong to pe_lane, the group sums since 2026-12-26, for the timing)
 -- o_out_we is a one cycle strobe that cannot be stalled, the writer must absorb it
 library ieee;
 use ieee.numeric_std.all;
@@ -67,10 +67,12 @@ architecture rtl of conv_core_v3 is
     signal s_valid_d, s_first_d, s_last_d : std_logic := '0';
     signal s_x9 : std_logic_vector(TAPS * ACT_W - 1 downto 0);
 
-    -- output address and last flag travel along: 1 memory data, 2 operands, 3 products, 4 tree sum, 5 accumulator
-    type t_addr_pipe is array (1 to 5) of unsigned(AXI_ADDR_W-1 downto 0);
+    -- output address and last flag travel along: 1 memory data, 2 operands, 3 products, 4 group sums, 5 tree sum,
+    -- 6 accumulator; the memory data stage plus the LANE_EDGES enabled edges of pe_lane (camus_pkg) to o_acc_valid
+    constant C_PIPE : positive := 1 + LANE_EDGES;
+    type t_addr_pipe is array (1 to C_PIPE) of unsigned(AXI_ADDR_W-1 downto 0);
     signal s_out_pipe : t_addr_pipe;
-    signal s_last_pipe : std_logic_vector(1 to 5) := (others => '0');
+    signal s_last_pipe : std_logic_vector(1 to C_PIPE) := (others => '0');
 
     signal s_acc : acc_t;
     signal s_acc_valid : std_logic;
@@ -148,8 +150,8 @@ begin
                 s_valid_d <= s_term;
                 s_first_d <= s_first;
                 s_last_d <= s_last;
-                s_out_pipe <= s_out_addr & s_out_pipe(1 to 4);
-                s_last_pipe <= s_last_out & s_last_pipe(1 to 4);
+                s_out_pipe <= s_out_addr & s_out_pipe(1 to C_PIPE - 1);
+                s_last_pipe <= s_last_out & s_last_pipe(1 to C_PIPE - 1);
             end if;
             if i_rst = '1' then
                 s_valid_d <= '0';
@@ -173,7 +175,7 @@ begin
         );
 
     o_out_we <= s_acc_valid;
-    o_out_addr <= s_out_pipe(5);
+    o_out_addr <= s_out_pipe(C_PIPE);
     o_out_data <= s_acc;
 
     process(i_clk)
@@ -189,7 +191,7 @@ begin
                 end if;
             else
                 s_cycles <= s_cycles + 1;
-                if s_acc_valid = '1' and s_last_pipe(5) = '1' then
+                if s_acc_valid = '1' and s_last_pipe(C_PIPE) = '1' then
                     s_busy <= '0';
                     o_done <= '1';
                     assert s_win_ready = '0' report "conv_core_v3: a window is left after the last term" severity failure;

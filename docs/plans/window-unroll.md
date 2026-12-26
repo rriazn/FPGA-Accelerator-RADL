@@ -30,9 +30,9 @@ Task: [4.2](vhdl-accelerator-tasks.md#L94), "Unroll the 3x3 window: 9 MACs plus 
 | Window | none, the core asks for one x per term | new [window_gen.vhd](../../vhdl/src/compute-engine/window_gen.vhd): 9 taps per clock | 4 |
 | `addr_gen` | weight pointer + 1 per term | generic `G_WIN`: + FY·FX per input channel ([addr_gen.vhd:107](../../vhdl/src/compute-engine/addr_gen.vhd#L107)) | 5 |
 | Core | `conv_core_v1`, six loops, a term is 1 MAC | new [conv_core_v3.vhd](../../vhdl/src/compute-engine/conv_core_v3.vhd), four loops, a term is FY·FX MACs | 5 |
-| Writes | 1 in flight, the FSM waits for B | 8 in flight, no wait ([conv_engine_v2.vhd:478](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L478)) | 6 |
-| Layer over 256 KB | one DDR read per term | `window_gen` reads tap words from DDR ([conv_engine_v2.vhd:211](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L211)) | 7 |
-| Layer checks | none: sizes of 0, kernels up to 7×7 and 1 to 16 lanes get through ([axi_lite_regs.vhd:129-133](../../vhdl/src/interface/axi_lite_regs.vhd#L129-L133)) | three checks in v3 (U1, U2, U11) and one in every version (U13), STATUS.error at once ([conv_engine_v2.vhd:243](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L243)) | 7 |
+| Writes | 1 in flight, the FSM waits for B | 8 in flight, no wait ([conv_engine_v2.vhd:505](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L505)) | 6 |
+| Layer over 256 KB | one DDR read per term | `window_gen` reads tap words from DDR ([conv_engine_v2.vhd:214](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L214)) | 7 |
+| Layer checks | none: sizes of 0, kernels up to 7×7 and 1 to 16 lanes get through ([axi_lite_regs.vhd:129-133](../../vhdl/src/interface/axi_lite_regs.vhd#L129-L133)) | three checks in v3 (U1, U2, U11) and one in every version (U13), STATUS.error at once ([conv_engine_v2.vhd:246](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L246)) | 7 |
 | Wrappers | build v2, `G_XBUF` is not set | build v3, `G_XBUF` and `G_WIN` set to true ([conv_accel_bd.vhd:93](../../vhdl/src/conv_accel_bd.vhd#L93)) | 7 |
 | Testbenches | expect at least 1 clock per MAC ([tb_conv_accel_top.vhd:772](../../vhdl/tests/integration/tb_conv_accel_top.vhd#L772), [tb_conv_engine_v1.vhd:752](../../vhdl/tests/integration/tb_conv_engine_v1.vhd#L752)) | at least 1 clock per 9 MACs | 7 |
 
@@ -83,11 +83,11 @@ flowchart LR
 | 1 | 9 weights and the bias from the ROM, 9 taps from the window |
 | 2 | the 9 operand pairs, in the DSP input registers |
 | 3 | 9 products |
-| 4 | the sum of the 9 products |
-| 5 | the accumulator; the first term adds the bias |
+| 4, 5 | 4: 3 group sums of 3 products each (since 2026-12-26, U12); 5: the sum of the 9 products |
+| 6 | the accumulator; the first term adds the bias |
 
 - First, last, bias and output address travel with the term, and so does a valid bit. A stage without a term is a bubble and changes nothing.
-- `conv_core_v1` has no stages 2 to 4. They cost 3 clocks per layer, none per term.
+- `conv_core_v1` has no stages 2 to 5. They cost 4 clocks per layer, none per term. `o_acc_valid` of `pe_lane` comes after the 5th enabled edge, the edge that takes the last term is the 1st ([pe_lane.vhd:12](../../vhdl/src/compute-engine/pe_lane.vhd#L12)); `conv_core_v3` carries the output address and the last flag through `C_PIPE` = 6 stages to match ([conv_core_v3.vhd:72](../../vhdl/src/compute-engine/conv_core_v3.vhd#L72)).
 
 **`conv_engine_v2`** with `G_WIN : boolean := false`, which needs `G_XBUF`
 - **One core per build (U5):** false = `conv_core_v1` with the `R_X_*` path, true = `conv_core_v3`. Sizing, fill, result FIFO and write FSM are shared.
@@ -132,7 +132,7 @@ A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 | `b3sc` | 401,408 | 401,408 | 98,784 | 1.00 | 404,579 | 403,010 |
 | **Frame** | **37,381,120** | **5,268,480** | 2,074,464 | **0.141** | **5,306,477** | **5,287,666** |
 
-- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. **Simulated** (2026-12-15, whole engine with fill and writes, `--golden-win`): all nine golden layers bit-exact on both boards. The ZedBoard takes 0.02 M more, because its fill has twice as many beats. With DDR as slow as on the Ultra96 (fixed 60 clocks per answer) the stem is still compute-bound: 452,723 clocks, 8 writes in flight.
+- **Frame:** 5.29 M clocks with the fill, 52.9 ms. Every layer is compute-bound. **Simulated** (2026-12-15, whole engine with fill and writes, `--golden-win`): all nine golden layers bit-exact on both boards. The ZedBoard takes 0.02 M more, because its fill has twice as many beats. With DDR as slow as on the Ultra96 (fixed 60 clocks per answer) the stem is still compute-bound: 452,723 clocks, 8 writes in flight. **Out of date since 2026-12-26:** the group-sum stage of `pe_lane` (U12) and the write stage of `input_buf` add one clock each, so every layer with a fill takes about 2 clocks more (*estimate*); the numbers of this section wait for a new `--golden-win` run.
 - **No gain on the stem and the 1×1 layers.** A 1×1 kernel has one tap. The stem (L = 1) needs 9 reads for every output element (U7).
 - **The perf model says 4.87 M** ([performance-model.md:39](performance-model.md#L39)), because it runs the stem at one clock per output element.
 - **A layer over 256 KB** (L = 16) takes 71 clocks per 3×3 window (0.5 per MAC) and 40 per 1×1 window (2.5 per MAC). 4.1 needs about 65 per MAC. No layer of this network is that big.
@@ -152,7 +152,7 @@ A layer takes the larger of compute and writes. Writes cost 63/8 clocks each.
 | U9 | Writes in 4.2? (2026-12-15) | **8 single beats in flight, in every build**, no generic. v2 never ran on a board ([I3](input-buffers.md#L359)), so no measured row needs the old write FSM. |
 | U10 | How does `window_gen` walk the windows? (2026-12-15) | **Its own iterator plus a lockstep assert.** Reusing `addr_gen` would need a faked config that depends on its internals. |
 | U11 | Input lanes other than 1 or 16? (2026-12-15) | **STATUS.error** with `G_WIN`. The spec allows only 1 and 16 ([architecture-spec.md:52](architecture-spec.md#L52)), but the registers let 1 to 16 through, and `window_gen` would compute wrong sums. |
-| U12 | Pipeline depth? (2026-12-15) | **Registers at the DSP inputs, after the products and after the tree.** This keeps the ROM output and its 16:1 byte shift out of the multiplier's path. |
+| U12 | Pipeline depth? (2026-12-15, revised 2026-12-26) | **Registers at the DSP inputs, after the products, after each group of 3 products and after the tree.** The input registers keep the ROM output and its 16:1 byte shift out of the multiplier's path. **Revised 2026-12-26, the group registers:** the first routed v3 build (Vivado 2023.2, 10 ns) put the 9 products and the adds of the tree into the post-adders of the 9 DSP48E1 and chained them through PCIN, so the written 3 + 3 + 3 tree became one chain. Its worst path ran through 8 DSPs in one clock: 12.7 ns, almost all of it DSP logic (2.4 ns out of the first DSP, then 1.7 ns per DSP), WNS −4.451 ns (*measured*, `export_v3_ts/timing/worst_setup_paths.rpt`). A register after each group ends every chain after 3 DSPs: about 5.5 ns by the same delays (*estimate*). The group sums are added in the fabric in the next stage ([pe_lane.vhd:85](../../vhdl/src/compute-engine/pe_lane.vhd#L85)). Cost: one clock per layer, none per term. |
 | U13 | A layer without input or output? (2026-12-16) | **STATUS.error in every version, v1 included.** Such an *empty layer* has C, K, H or W = 0, or a kernel larger than the padded input (H + 2·PAD < FY, W + 2·PAD < FX). The stand-in refuses the same layers ([accel_sim.c:54](../../c/accel_sim.c#L54)). |
 
 ## 7. Starting point
@@ -183,7 +183,7 @@ Checked on 2026-12-15, code at `2f8d083`:
 | 6 | Write FSM. **Done 2026-12-15.** | `conv_engine_v2`, `tb_conv_engine_axi` | all existing runs bit-exact; the 4.1 stem drops from 651,225 to 453,181 cycles (ZedBoard). Also fixed: a read error in the same clock as a clean write response was lost |
 | 7 | Engine. **Done 2026-12-15.** | `conv_engine_v2`, `conv_accel_top`, both wrappers, the three engine testbenches | the runs below pass on both boards |
 | 8 | Golden layers. **Done 2026-12-15.** | `run_axi_regression.sh` (`--golden-win`) | nine golden layers bit-exact on both boards, 5,306,477 cycles per frame (ZedBoard) and 5,287,666 (Ultra96) |
-| 9 | Vivado and board. **In progress 2026-12-26:** v3 synthesized in Vivado, the netlist check passes with 96 RAMB36 (Yosys: about 78, [line 165](#L165)); WNS and the board run are open ([v3-build-and-board-ubuntu.md](../v3-build-and-board-ubuntu.md#L210)). | all three rows from one commit | DSP, BRAM and WNS at 10 ns; `accel_probe` passes, `accel_golden` and `camus_accel` bit-exact; CYCLES against [section 5](#5-expected-result) |
+| 9 | Vivado and board. **In progress 2026-12-26:** v3 synthesized in Vivado, the netlist check passes with 96 RAMB36 (Yosys: about 78, [line 165](#L165)). The first routed build has WNS −4.451 ns at 10 ns; the RTL is changed for it ([audit](#L211)), the rebuild and the board run are open ([v3-build-and-board-ubuntu.md](../v3-build-and-board-ubuntu.md#L210)). | all three rows from one commit | DSP, BRAM and WNS at 10 ns; `accel_probe` passes, `accel_golden` and `camus_accel` bit-exact; CYCLES against [section 5](#5-expected-result) |
 | 10 | Docs | [vhdl-modules.md](vhdl-modules.md), the [4.2 row](vhdl-accelerator-tasks.md#L94), the [glossary](../glossary.md), results table | "planned" is gone from all of them |
 
 **Task 4, cases:** kernels 1×1, 3×3, 1×3 and 2×2; stride 1 and 2; padding; L = 1 and 16; C not a multiple of 16; a 1-clock memory, and one with random latency and random ready.
@@ -207,6 +207,15 @@ Checked on 2026-12-15, code at `2f8d083`:
 - **Watch in task 9:** 4.1 has the longest path, ROM → byte select → multiplier, which has no input register: 6.9 ns in Yosys without wiring, v3 has 4.8 ns. If v2 or 4.1 miss 10 ns, run them at a lower clock.
 - **Fixed, all versions: an empty layer (U13) ran without an end.** In the synthesized netlist of v1, 300,000 clocks with ideal memory: with C = 0 it only reads. With K, H or W = 0, or a kernel larger than the padded input, it writes past the output buffer, up to 284 KB in that time. On a board that can overwrite memory of Linux. Now the engine refuses the layer after one clock, without a read or a write. The check costs 28 to 86 cells in Yosys and does not touch the longest path.
 - **Bitstreams built before this fix have the same code,** the v1 bitstreams on the boards too (not tried there). `camus_accel` never sends such a layer.
+
+**Timing after the first routed build (2026-12-26):** WNS −4.451 ns, TNS −434.5 ns, 508 of 29,678 endpoints failing at 10 ns, hold met (+0.031 ns) (*measured*, export `export_v3_ts`). Two causes, both changed in the RTL:
+- **The DSP chain of `pe_lane`** (WNS): see the revision of [U12](#L155). One more stage, 6 instead of 5 after the term.
+- **High-fanout control nets** (the other paths, down to −1.8 ns). Vivado synthesis copies the registers that drive the address pins of the 64 BRAMs of `input_buf` (the read address `s_p` of `window_gen`, the write index `s_wr_idx` of `conv_engine_v2`), and with every copy also its control logic. So those control nets got hundreds of loads:
+  - `o_done` of `layer_setup`, the start pulse of `loop_nest`, `addr_gen` and `window_gen`: 1,076 loads, 11 ns of wiring, −1.8 ns. Now a `max_fanout` of 64 on its register ([layer_setup.vhd:34](../../vhdl/src/compute-engine/layer_setup.vhd#L34)), which Vivado synthesis honours by copying the register; same behaviour.
+  - Enable and clear of `s_wr_idx`: 544 loads each (64 copies of its bits 5 to 12, one per BRAM, plus the 32 bits), −1.5 and −0.6 ns. The fill state, `s_use_buf` and the read valid also fed one write-enable LUT per BRAM, 64 of the 150 to 203 loads of each (−1.45 to −0.68 ns). Now `input_buf` writes one clock later from plain registers, and the fill is done one clock later to match ([conv_engine_v2.vhd:310](../../vhdl/src/compute-engine/conv_engine_v2.vhd#L310)). One clock more per layer with a fill, in 4.1 and v3.
+  - The reset inverter, 718 loads, 8.45 ns, −0.28 ns: also a `max_fanout` of 64 ([conv_accel_top.vhd:109](../../vhdl/src/conv_accel_top.vhd#L109)). Vivado synthesis honours it on a signal driven by logic too and copies the driver, here the inverter; same behaviour. Whether the build really copies it shows in `timing/high_fanout_nets.rpt` (net `u_regs/SR[0]`). If not: a registered reset per block, one clock later than `aresetn`.
+  - Not changed: two LUT nets of the `s_p` copies in `window_gen`, 593 and 589 loads, −0.34 and −0.10 ns (`u_setup/s_cfg_reg[fx][2]_1`, the compare of `fx`, and `u_setup/s_done_reg_7`, the enable of the copies). They are logic that synthesis makes, with no signal in the VHDL to put an attribute on. They are left to Vivado. A real fix is a register between `s_p` and the read address of `input_buf`, which costs one clock of read latency in `window_gen`.
+- **Not proven before the next Vivado run.** The simulation only shows that the results and the drain did not change. Yosys (`synth_xilinx`) builds three chains of 3 DSPs with the group register in the last one's P register, but Yosys did not build the long chain before either, so it says nothing about Vivado's chaining.
 
 ## 9. What carries into 4.3
 

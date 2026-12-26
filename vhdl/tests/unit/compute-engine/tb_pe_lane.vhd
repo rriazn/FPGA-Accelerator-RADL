@@ -1,8 +1,9 @@
 -- Author: Olimjon Mirzayusupov
 -- self-checking unit testbench for pe_lane (task 4.2, docs/plans/window-unroll.md)
 -- the reference adds x * w of every accepted term in integers, so it does not follow the stages of the RTL
--- every clock is checked: o_acc_valid must be 1 exactly in the clock after the 4th enabled edge (the edge that takes the
--- last term counts as the 1st) and for one clock only, o_acc must then be the reference sum
+-- every clock is checked: o_acc_valid must be 1 exactly in the clock after the LANE_EDGES-th enabled edge (camus_pkg, 5;
+-- the edge that takes the last term counts as the 1st; the 4th until the group sums of 2026-12-26) and for one clock only,
+-- o_acc must then be the reference sum; so this testbench checks that LANE_EDGES matches the stages of pe_lane
 -- tests: 1 int8 extremes and bias extremes, 2 one result per clock (elements of one term), 3 random elements with
 -- stalls (i_en = 0) and bubbles (i_valid = 0, garbage on all other inputs), 4 reset with terms in the pipeline
 -- run from vhdl/ (GHDL, VHDL-2008):
@@ -26,7 +27,7 @@ end entity tb_pe_lane;
 
 architecture sim of tb_pe_lane is
     constant C_PERIOD : time := 5 ns;
-    constant C_EDGES : positive := 4; -- enabled edges from taking the last term to the result
+    constant C_EDGES : positive := LANE_EDGES; -- enabled edges from taking the last term to the result
     constant C_MAX_REPORTS : natural := 10;
 
     subtype taps_t is std_logic_vector(TAPS * ACT_W - 1 downto 0);

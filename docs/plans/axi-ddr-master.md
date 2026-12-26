@@ -243,7 +243,7 @@ Reads and writes share one `m_axi` bundle and one HP port. AR/R and AW/W/B are i
 
 ### Requester interface
 
-This is the planned interface ([`vhdl-modules.md:225`](vhdl-modules.md#L225)), widened to `G_N_RD` streams. The buses are flattened: stream `s` uses slice `s`. Address and length stay `unsigned`, as in the planned interface. `conv_engine_v1` connects to stream 0 unchanged, through `(0)` element associations ([conv_accel_top.vhd:191](../../vhdl/src/conv_accel_top.vhd#L191)).
+This is the planned interface ([`vhdl-modules.md:225`](vhdl-modules.md#L225)), widened to `G_N_RD` streams. The buses are flattened: stream `s` uses slice `s`. Address and length stay `unsigned`, as in the planned interface. `conv_engine_v1` connects to stream 0 unchanged, through `(0)` element associations ([conv_accel_top.vhd:196](../../vhdl/src/conv_accel_top.vhd#L196)).
 
 | Port | Dir | Width | Meaning |
 |---|---|---|---|

@@ -4,7 +4,8 @@
 -- G_ENGINE = 2: v2, weights and bias sit in on-chip ROMs (weight_rom, init from G_W_INIT and G_B_INIT at synthesis),
 -- W_BASE and B_BASE are ROM byte offsets, VERSION reads 2; the ROM generics are ignored for v1
 -- s_axi_*: AXI4-Lite slave from the PS (layer registers, start, status), m_axi_*: AXI4 master to a PS HP port
--- aclk/aresetn are the AXI names, the active-low reset is inverted once here for the internal modules
+-- aclk/aresetn are the AXI names; the internal modules get the active-low reset inverted and registered, one register per
+-- block (Author: Olimjon Mirzayusupov: registered reset per block, timing 2026-12-26, see the architecture)
 -- the soft reset pulse of axi_lite_regs is not wired: the masters have no drain logic yet (technical debt TD-3 in
 -- docs/plans/axi-ddr-master.md), so a soft reset would leave bursts in flight; it only clears done and error in the registers
 -- the master port widths come from camus_pkg (BOARD), the AXI ID width must match the PS HP port or be narrower
@@ -101,7 +102,21 @@ entity conv_accel_top is
 end entity conv_accel_top;
 
 architecture rtl of conv_accel_top is
-    signal s_rst : std_logic;
+    -- Author: Olimjon Mirzayusupov (timing, 2026-12-26): registered reset per block, one register for each consumer
+    -- (axi_lite_regs, the engine, axi_ddr_master), D = not aresetn, '1' after configuration so every block starts in reset
+    -- why: the one inverter of aresetn drove 718 reset pins in the v3 netlist, 8.45 ns, setup slack -0.28 ns at 10 ns
+    -- (docs/timing-100mhz-2026-12-08.md section 2 proposed this fix for v1); Vivado synthesis copies a register with
+    -- max_fanout so that no copy drives more than 64 pins, the reliable case of the attribute (a max_fanout on the inverter
+    -- would rely on Vivado copying a LUT); GHDL ignores the attribute
+    -- behaviour: the reset asserts and releases one aclk later than aresetn; this is safe because peripheral_aresetn of the
+    -- Processor System Reset is synchronous to aclk and resets both SmartConnects in the same clock: the one clock in which
+    -- a block is not yet in reset (its AXI VALID outputs may still be high) is ignored by the SmartConnects, which are in
+    -- reset, and after the release each block leaves reset one clock after them, with its outputs at their reset values
+    signal s_rst_regs, s_rst_engine, s_rst_link : std_logic := '1';
+    attribute max_fanout : integer;
+    attribute max_fanout of s_rst_regs : signal is 64;
+    attribute max_fanout of s_rst_engine : signal is 64;
+    attribute max_fanout of s_rst_link : signal is 64;
 
     -- axi_lite_regs <-> engine
     signal s_cfg : layer_cfg_t;
@@ -121,12 +136,20 @@ architecture rtl of conv_accel_top is
     signal s_wr_strb : std_logic_vector(AXI_DATA_W/8-1 downto 0);
     signal s_wr_done, s_wr_error : std_logic;
 begin
-    s_rst <= not aresetn;
+    -- Author: Olimjon Mirzayusupov: the registered reset per block, see the signal declarations
+    p_rst : process(aclk)
+    begin
+        if rising_edge(aclk) then
+            s_rst_regs <= not aresetn;
+            s_rst_engine <= not aresetn;
+            s_rst_link <= not aresetn;
+        end if;
+    end process p_rst;
 
     u_regs : entity work.axi_lite_regs
         generic map (G_ADDR_W => G_LITE_ADDR_W, G_VERSION => 2 * (G_ENGINE - 1))
         port map (
-            i_clk => aclk, i_rst => s_rst,
+            i_clk => aclk, i_rst => s_rst_regs, -- Author: Olimjon Mirzayusupov: registered reset
             s_axi_awaddr => s_axi_awaddr, s_axi_awvalid => s_axi_awvalid, s_axi_awready => s_axi_awready,
             s_axi_wdata => s_axi_wdata, s_axi_wstrb => s_axi_wstrb, s_axi_wvalid => s_axi_wvalid,
             s_axi_wready => s_axi_wready,
@@ -142,7 +165,8 @@ begin
         u_engine : entity work.conv_engine_v1
             generic map (G_FIFO_DEPTH => G_FIFO_DEPTH)
             port map (
-                i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
+                -- Author: Olimjon Mirzayusupov: registered reset
+                i_clk => aclk, i_rst => s_rst_engine, i_cfg => s_cfg, i_start => s_start,
                 o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
                 o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
                 o_rd_cmd_len => s_rd_cmd_len,
@@ -164,7 +188,8 @@ begin
                 G_XBUF => G_XBUF, G_XBUF_BYTES => G_XBUF_BYTES, G_WIN => G_WIN
             )
             port map (
-                i_clk => aclk, i_rst => s_rst, i_cfg => s_cfg, i_start => s_start,
+                -- Author: Olimjon Mirzayusupov: registered reset
+                i_clk => aclk, i_rst => s_rst_engine, i_cfg => s_cfg, i_start => s_start,
                 o_busy => s_busy, o_done => s_done, o_error => s_error, o_cycles => s_cycles,
                 o_rd_cmd_valid => s_rd_cmd_valid, i_rd_cmd_ready => s_rd_cmd_ready, o_rd_cmd_addr => s_rd_cmd_addr,
                 o_rd_cmd_len => s_rd_cmd_len,
@@ -187,7 +212,7 @@ begin
             G_RD_FIFO_BEATS => G_RD_FIFO_BEATS
         )
         port map (
-            i_clk => aclk, i_rst => s_rst,
+            i_clk => aclk, i_rst => s_rst_link, -- Author: Olimjon Mirzayusupov: registered reset
             i_rd_cmd_valid(0) => s_rd_cmd_valid, o_rd_cmd_ready(0) => s_rd_cmd_ready,
             i_rd_cmd_addr => s_rd_cmd_addr, i_rd_cmd_len => s_rd_cmd_len,
             o_rd_rsp_valid(0) => s_rd_rsp_valid, i_rd_rsp_ready(0) => s_rd_rsp_ready, o_rd_rsp_data => s_rd_rsp_data,

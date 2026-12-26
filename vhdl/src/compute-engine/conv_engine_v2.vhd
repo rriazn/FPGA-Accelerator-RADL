@@ -13,6 +13,8 @@
 -- if it fits G_XBUF_BYTES and in_base is beat aligned, the input is read into input_buf with commands of up to 256 beats,
 -- the core gets i_cfg with in_base = 0 so its x addresses are buffer offsets, and it runs one term per clock once the
 -- fill is done; otherwise (DDR fallback) the layer runs as without G_XBUF, one x read per term
+-- Author: Olimjon Mirzayusupov (timing, 2026-12-26): input_buf writes a word one clock after its beat, through a register
+-- stage, so the fill is done one clock after its last beat
 -- G_XBUF = false: the engine as above
 -- in every build a layer without input or output (layer_empty) does not start, it ends at once with the error flag, without a
 -- read or a write
@@ -145,6 +147,7 @@ architecture rtl of conv_engine_v2 is
     signal s_rem : natural range 0 to 2**16 - 1 := 0; -- input channels not yet counted
     signal s_use_buf : std_logic := '0'; -- this layer runs from input_buf
     signal s_fill_done : std_logic := '0';
+    signal s_fill_end : std_logic := '0'; -- Author: Olimjon Mirzayusupov: the last fill word is in the write stage
     signal s_req_addr, s_req_left, s_fill_n : unsigned(31 downto 0) := (others => '0'); -- next command, beats not yet asked for
     signal s_rsp_left, s_wr_idx : unsigned(31 downto 0) := (others => '0'); -- beats not yet received, next buffer word
     signal s_buf_we : std_logic;
@@ -262,6 +265,11 @@ begin
 
     -- with G_XBUF the core starts after the sizing (X_GO); from the buffer its input base is 0
     gen_xbuf : if G_XBUF generate
+        -- Author: Olimjon Mirzayusupov (timing, 2026-12-26): the write stage of input_buf, see below
+        signal s_buf_we_q : std_logic := '0';
+        signal s_wr_idx_q : unsigned(31 downto 0) := (others => '0');
+        signal s_word_q : std_logic_vector(C_BUF_W-1 downto 0) := (others => '0');
+    begin
         process(s_cfg_q, s_use_buf)
             variable v : layer_cfg_t;
         begin
@@ -299,10 +307,23 @@ begin
 
         -- the fill writes the words in order; conv_core_v1 reads with the same ce as the ROM
         s_buf_we <= '1' when s_use_buf = '1' and s_xstate = X_RUN and s_word_valid = '1' else '0';
+        -- Author: Olimjon Mirzayusupov (timing, 2026-12-26): input_buf takes write enable, index and word one clock later, from
+        -- plain registers; Vivado copies the index register once per BRAM of input_buf (64), and before this stage every copy
+        -- carried the enable and the clear of s_wr_idx (two nets of 544 loads, down to -1.5 ns at 10 ns), and every BRAM had
+        -- its own write enable LUT on the fill state; the fill is done one clock later to match (s_fill_end), so no read meets
+        -- the last write
+        process(i_clk)
+        begin
+            if rising_edge(i_clk) then
+                s_buf_we_q <= s_buf_we;
+                s_wr_idx_q <= s_wr_idx;
+                s_word_q <= s_word;
+            end if;
+        end process;
         u_xbuf : entity work.input_buf
             generic map (G_BYTES => G_XBUF_BYTES, G_DATA_W => C_BUF_W)
             port map (
-                i_clk => i_clk, i_wr_en => s_buf_we, i_wr_idx => s_wr_idx, i_wr_data => s_word,
+                i_clk => i_clk, i_wr_en => s_buf_we_q, i_wr_idx => s_wr_idx_q, i_wr_data => s_word_q,
                 i_rd_en => s_buf_rd_en, i_rd_addr => s_buf_rd_addr, o_rd_data => s_buf_x, o_rd_word => s_buf_word
             );
     end generate gen_xbuf;
@@ -397,6 +418,12 @@ begin
 
             -- Author: Olimjon Mirzayusupov (input buffer): sizing, core start and fill, only with G_XBUF
             if G_XBUF then
+                -- Author: Olimjon Mirzayusupov (timing, 2026-12-26): the last fill word reaches input_buf one clock after its
+                -- beat (write stage in gen_xbuf), only then is the fill done
+                s_fill_end <= '0';
+                if s_fill_end = '1' then
+                    s_fill_done <= '1';
+                end if;
                 case s_xstate is
                     when X_IDLE =>
                         if s_go = '1' then
@@ -459,7 +486,7 @@ begin
                             end if;
                             s_rsp_left <= s_rsp_left - 1;
                             if s_rsp_left = 1 then
-                                s_fill_done <= '1';
+                                s_fill_end <= '1'; -- Author: Olimjon Mirzayusupov: s_fill_done follows one clock later
                             end if;
                         end if;
                         if (s_use_buf = '1' or G_WIN) and i_rd_rsp_valid = '1' and i_rd_rsp_error = '1' then
@@ -573,6 +600,7 @@ begin
                 s_xstate <= X_IDLE;
                 s_use_buf <= '0';
                 s_fill_done <= '0';
+                s_fill_end <= '0'; -- Author: Olimjon Mirzayusupov
                 s_req_left <= (others => '0');
                 s_rsp_left <= (others => '0');
             end if;

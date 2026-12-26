@@ -18,6 +18,10 @@ package camus_pkg is
     constant LANES : natural := 16; -- channels per block in the [C/16][H][W][16] layout, one output channel per PE lane
     -- Author: Olimjon Mirzayusupov (TAPS, task 4.2)
     constant TAPS : natural := 9; -- MACs per lane and clock, one 3x3 window; a smaller kernel uses the first fy * fx
+    -- Author: Olimjon Mirzayusupov (LANE_EDGES, timing 2026-12-26): enabled edges of pe_lane from taking the last term to
+    -- o_acc_valid, the edge that takes it is the 1st (operands, products, group sums, tree sum, accumulator); must match
+    -- the stages of pe_lane, tb_pe_lane checks it; conv_core_v3 carries the output address 1 + LANE_EDGES stages
+    constant LANE_EDGES : positive := 5;
     constant ACT_W : natural := 8; -- activation and weight width, int8 with zero point 0
     constant ACC_W : natural := 32; -- accumulator width, int32 as in quantize.py (observed |acc| < 2^17)
     constant MULT_W : natural := 16; -- requant multiplier m0 width

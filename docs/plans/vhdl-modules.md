@@ -482,7 +482,7 @@ Plan: [window-unroll.md](window-unroll.md). It is `conv_core_v1` with 9 taps per
   - a 72-bit weight input from the 9-byte read of `weight_rom`;
   - `o_term_valid` is 1 only if the window of the term is loaded.
 - **Window not loaded:** the core keeps its term and sends a bubble, `i_ce` stays 1.
-- **Pipeline:** five stages after the term: ROM and window output, operands, products, tree sum, accumulator (U12). All move only with `i_ce`.
+- **Pipeline:** six stages after the term: ROM and window output, operands, products, group sums, tree sum, accumulator (U12; the group sums since 2026-12-26, they end the DSP chains for the timing). All move only with `i_ce`.
 - **Engine:** used by `conv_engine_v2` with `G_WIN = true`. Testbench `tb_conv_core_v3.vhd`.
 
 ### `window_gen` (4.2, built)
@@ -516,7 +516,7 @@ end entity;
 
 ### `pe_lane` (4.2, built)
 
-One output channel: 9 MACs, an adder tree over the 9 products, and an accumulator (int32) that sums over the input channels. In 4.2 it is the one lane of `conv_core_v3`. It registers the operands, the products and the tree sum (U12). `i_en = 0` freezes every stage; `i_valid = 0` sends a bubble that changes nothing. Testbench `tb_pe_lane.vhd`.
+One output channel: 9 MACs, an adder tree over the 9 products, and an accumulator (int32) that sums over the input channels. In 4.2 it is the one lane of `conv_core_v3`. It registers the operands, the products, the three group sums of 3 products and the tree sum (U12; the group registers since 2026-12-26: without them Vivado chained all 9 DSPs through PCIN, worst path 12.7 ns in one clock). `i_en = 0` freezes every stage; `i_valid = 0` sends a bubble that changes nothing. Testbench `tb_pe_lane.vhd`.
 
 ```vhdl
 entity pe_lane is
@@ -529,7 +529,7 @@ entity pe_lane is
     i_win : in std_logic_vector(TAPS*ACT_W-1 downto 0); -- unused taps must be 0
     i_wgt : in std_logic_vector(TAPS*ACT_W-1 downto 0);
     o_acc : out acc_t;
-    o_acc_valid : out std_logic -- one clock pulse after the 4th enabled edge, the one that takes i_last is the 1st
+    o_acc_valid : out std_logic -- one clock pulse after the 5th enabled edge, the one that takes i_last is the 1st
   );
 end entity;
 ```

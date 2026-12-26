@@ -27,6 +27,11 @@ architecture rtl of layer_setup is
     type t_state is (S_IDLE, S_DIV, S_MUL1, S_MUL2, S_MUL3, S_MUL4);
     signal s_state : t_state;
     signal s_done : std_logic;
+    -- Author: Olimjon Mirzayusupov: o_done starts loop_nest, addr_gen and window_gen in conv_core_v3; in the v3 netlist of
+    -- 2026-12-26 it drove 1,076 loads over 11 ns of wiring (setup slack -1.8 ns at 10 ns); Vivado synthesis copies the
+    -- register so that no copy drives more than 64 loads, GHDL ignores the attribute
+    attribute max_fanout : integer;
+    attribute max_fanout of s_done : signal is 64;
     signal s_cfg : layer_cfg_t;
     signal s_const : addr_const_t;
 

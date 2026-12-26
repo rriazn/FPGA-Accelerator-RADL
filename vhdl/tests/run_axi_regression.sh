@@ -14,7 +14,8 @@
 # after the other on one engine with a 32 KB buffer, so that four of them read their input from DDR
 # (about 7.1 M cycles, about 17 minutes)
 # both sets print the cycles per layer and their sum, one frame
-# the block design wrapper of the board (conv_accel_bd_zed or conv_accel_bd) is compiled and started for 0 ns
+# the block design wrapper of the board (conv_accel_bd_zed or conv_accel_bd) is compiled and started for 0 ns from src,
+# with the ROM images in src/compute-engine/bram
 # prints one line per run and exits with 1 if anything failed; the full output of a failing run is in <workdir>/logs
 # the GHDL mcode build cannot run this script as written (no ghdl -e executables):
 # analyse the SRC list below with ghdl -a and run every "run" line below with ghdl -r --std=08 --workdir=<dir> <tb> <generics>
@@ -114,9 +115,10 @@ golden_frame() {
     echo "CYCLES $name:$list frame $sum"
 }
 
-# the block design wrapper: 0 ns from the folder with the ROM images, which it opens by name; the asserts on its generics run there
+# the block design wrapper: 0 ns from src, its ROM paths (compute-engine/bram/*.mem) are relative to src as in the Vivado
+# project; this also checks that the committed ROM images have the sizes of $EXPORT/quant_pkg.vhd; the asserts on its generics run there
 N=$((N + 1))
-if (cd "$EXPORT" && "$W/$WRAPPER" --max-stack-alloc=0 --stop-time=0ns) > "$W/logs/$WRAPPER.log" 2>&1; then
+if (cd src && "$W/$WRAPPER" --max-stack-alloc=0 --stop-time=0ns) > "$W/logs/$WRAPPER.log" 2>&1; then
     printf "PASS  %-20s %s\n" "$WRAPPER" "0 ns"
 else
     printf "FAIL  %-20s %s   (log: %s)\n" "$WRAPPER" "0 ns" "$W/logs/$WRAPPER.log"

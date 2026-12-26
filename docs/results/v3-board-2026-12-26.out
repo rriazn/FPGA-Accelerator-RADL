@@ -1,0 +1,76 @@
+# v3 on the ZedBoard, 2026-12-26: board console of the run (serial log, ANSI codes and wget progress removed;
+# the board's echo of long command lines can show a stray space where the line wrapped)
+# bitstream design_1_wrapper_v3_100mhz.bit, header 2026/12/26 20:24:48, routed design WNS +0.431 ns at 10 ns
+# (converted to a byte-swapped .bin, md5 below); package build/board-accel.tar.gz of 2026-12-26 15:06
+# boot: mem=496M, MemTotal 496944 kB; fclk0 set_rate 100000000, read back 99999999
+sh-4.3# cd /tmp; rm -f v3_zedboard.bin; wget http://192.168.1.1:8000/v3_100mhz.b in; md5sum v3_100mhz.bin; echo WG_DONE
+Connecting to 192.168.1.1:8000 (192.168.1.1:8000)
+7b5c088470e7c360b2f239ed5e287217  v3_100mhz.bin
+WG_DONE
+sh-4.3# D=/sys/devices/soc0/amba/f8007000.devcfg; cat $D/is_partial_bitstream; c at v3_100mhz.bin > /dev/xdevcfg; cat $D/prog_done; echo PROG_DONE
+0
+[12599.931405] random: nonblocking pool is initialized
+1
+PROG_DONE
+sh-4.3# echo fclk0 > $D/fclk_export; echo 100000000 > /sys/class/fclk/fclk0/set_ rate; cat /sys/class/fclk/fclk0/set_rate; echo CLK_DONE
+sh: echo: write error: Invalid argument
+99999999
+CLK_DONE
+sh-4.3# cd /tmp/c; OPT='--regs 0x40000000 --mem 0x1F000000:0x1000000'; ./armhf/a ccel_probe ../build/export $OPT; echo EXIT $?
+accelerator: board
+STATUS 0x0 (busy 0, done 0, error 0)
+VERSION 2 (weights in ROM)
+layer registers
+tiny_a: 210 results, CYCLES 5764
+tiny_b: 162 results, CYCLES 4358
+tiny_c: 36 results, CYCLES 865
+tiny_d: 32 results, CYCLES 366
+tiny_e: 100 results, CYCLES 391
+ROM offset errors checked
+all checks pass
+EXIT 0
+sh-4.3# for l in stem b1c1 b1c2 b2c1 b2c2 b2sc b3c1 b3c2 b3sc; do ./armhf/accel_ golden ../build/export $l $OPT; echo EXIT $?; done; echo GOLD_DONE
+stem frame f000 on board (VERSION 2): 50176 results, 0 differ, CYCLES 453230: bit-exact
+EXIT 0
+b1c1 frame f000 on board (VERSION 2): 50176 results, 0 differ, CYCLES 809174: bit-exact
+EXIT 0
+b1c2 frame f000 on board (VERSION 2): 50176 results, 0 differ, CYCLES 809173: bit-exact
+EXIT 0
+b2c1 frame f000 on board (VERSION 2): 25088 results, 0 differ, CYCLES 407765: bit-exact
+EXIT 0
+b2c2 frame f000 on board (VERSION 2): 25088 results, 0 differ, CYCLES 806040: bit-exact
+EXIT 0
+b2sc frame f000 on board (VERSION 2): 25088 results, 0 differ, CYCLES 407766: bit-exact
+EXIT 0
+b3c1 frame f000 on board (VERSION 2): 12544 results, 0 differ, CYCLES 404631: bit-exact
+EXIT 0
+b3c2 frame f000 on board (VERSION 2): 12544 results, 0 differ, CYCLES 804478: bit-exact
+EXIT 0
+b3sc frame f000 on board (VERSION 2): 12544 results, 0 differ, CYCLES 404629: bit-exact
+EXIT 0
+GOLD_DONE
+sh-4.3# time ./armhf/camus_accel ../build/export 10 $OPT; echo EXIT $?
+frames 10, accelerator: board, VERSION 2
+accuracy 1.0000
+bit-exact vs test_logits.bin: yes (0 of 10 frames differ)
+latency ms: mean 175.586  min 175.456  max 175.842  (whole frame, ARM steps included)
+frames over 33 ms deadline: 10
+accelerator calls 90 (9.0 per frame), CYCLES 53068654 (5306865 per frame, clocks of the accelerator)
+
+real	0m1.842s
+user	0m1.600s
+sys	0m0.240s
+EXIT 0
+sh-4.3# time ./armhf/camus_accel ../build/export 200 $OPT; echo EXIT $?
+frames 200, accelerator: board, VERSION 2
+accuracy 0.9550
+bit-exact vs test_logits.bin: yes (0 of 200 frames differ)
+latency ms: mean 175.612  min 175.473  max 175.824  (whole frame, ARM steps included)
+frames over 33 ms deadline: 200
+accelerator calls 1800 (9.0 per frame), CYCLES 1061372567 (5306863 per frame, clocks of the accelerator)
+
+real	0m35.208s
+user	0m30.020s
+sys	0m5.180s
+EXIT 0
+sh-4.3# 
